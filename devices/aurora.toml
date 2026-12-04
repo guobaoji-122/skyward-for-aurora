@@ -31,6 +31,92 @@ load = ["synaptics_tcm2"]
 [touch]
 writes = [{ path = "/sys/class/touch/touch_dev/enable_touch_raw", value = "0" }]
 
+# The libraries the secure world's programs are given, and the wrapper they
+# are started through: the installed system keeps the C++ runtime they were
+# built against, and the recovery's own copy is older than the symbols some
+# of them ask for.
+[[service]]
+path = "/system/bin/sh"
+args = ['-c', '''mkdir -p /kmlibs
+for f in libhardware.so libvndksupport.so libdmabufheap.so libc++.so libnetutils.so libc++_shared.so; do cp /mnt/system/system/lib64/$f /kmlibs/ 2>/dev/null || true; done
+cp /mnt/system/system/lib64/bootstrap/libdl_android.so /kmlibs/ 2>/dev/null || true
+cp /vendor/lib64/hw/libEseUtils.so /kmlibs/ 2>/dev/null || true
+printf '[recovery]\nnamespace.default.isolated = false\n' > /kmlibs/ld.config.txt
+printf '#!/system/bin/sh\nexport LD_CONFIG_FILE=/kmlibs/ld.config.txt\nexec "$@"\n' > /kmlibs/km.sh
+chmod 755 /kmlibs /kmlibs/km.sh
+chmod 644 /kmlibs/*.so /kmlibs/ld.config.txt 2>/dev/null || true
+echo staged the key libraries
+exit 0''']
+oneshot = true
+optional = true
+user = "root"
+groups = ["root"]
+
+# The secure world reaches back into Android through the listeners this
+# daemon registers; the key service waits for them before it can use a key.
+[[service]]
+path = "/vendor/bin/qseecomd"
+libraries = ["/vendor/lib64", "/vendor/lib64/hw", "/system/lib64", "/odm/lib64"]
+sockets = ["notify-topology"]
+ready_property = "vendor.sys.listeners.registered"
+user = "root"
+groups = ["root", "drmrpc"]
+
+# The secure service gateway: the TEE calls back into the server it
+# registers for system services.
+[[service]]
+path = "/vendor/bin/ssgtzd"
+libraries = ["/kmlibs", "/vendor/lib64", "/vendor/lib64/hw", "/system/lib64", "/odm/lib64"]
+sockets = ["ssgtzd", "ssgtzd_opener"]
+user = "root"
+groups = ["root", "system", "drmrpc"]
+capabilities = ["WAKE_ALARM", "BLOCK_SUSPEND"]
+
+# The key service: the only thing that can use keys the phone wrapped in
+# hardware. All four names it registers have to be described, or the
+# service directory refuses it.
+[[service]]
+path = "/kmlibs/km.sh"
+args = ["/vendor/bin/hw/android.hardware.security.keymint-service-qti"]
+libraries = ["/kmlibs", "/vendor/lib64", "/vendor/lib64/hw", "/system/lib64", "/odm/lib64"]
+registers = [
+    "android.hardware.security.keymint.IKeyMintDevice/default",
+    "android.hardware.security.keymint.IRemotelyProvisionedComponent/default",
+    "android.hardware.security.secureclock.ISecureClock/default",
+    "android.hardware.security.sharedsecret.ISharedSecret/default",
+]
+user = "root"
+groups = ["root", "drmrpc"]
+
+# The credential service: the secure world has it check a screen lock, and
+# it hands out the note the key service wants before using a guarded key.
+[[service]]
+path = "/kmlibs/km.sh"
+args = ["/vendor/bin/hw/android.hardware.gatekeeper-service-qti"]
+libraries = ["/kmlibs", "/vendor/lib64", "/vendor/lib64/hw", "/system/lib64", "/odm/lib64"]
+ready_service = "android.hardware.gatekeeper.IGatekeeper/default"
+description = "/vendor/etc/vintf/manifest_pineapple.xml"
+user = "root"
+groups = ["root", "drmrpc"]
+optional = true
+
+# The weaver: the hardware slot a screen lock's secret is kept in, on the
+# builds that keep it there.
+[[service]]
+path = "/vendor/bin/hw/android.hardware.weaver-service.nxp"
+alternates = [
+    "/odm/bin/hw/android.hardware.weaver-service.nxp-qti",
+    "/vendor/bin/hw/android.hardware.weaver-service.nxp-qti",
+    "/vendor/bin/hw/android.hardware.weaver-service-nxp",
+    "/odm/bin/hw/android.hardware.weaver-service.nxp",
+]
+libraries = ["/kmlibs", "/vendor/lib64", "/vendor/lib64/hw", "/system/lib64", "/odm/lib64"]
+ready_service = "android.hardware.weaver.IWeaver/default"
+description_text = '<manifest version="1.0" type="device"><hal format="aidl"><name>android.hardware.weaver</name><version>2</version><fqname>IWeaver/default</fqname></hal></manifest>'
+user = "root"
+groups = ["root", "drmrpc"]
+optional = true
+
 # What the phone's own init runs once the system has finished starting, as
 # kernel-post-boot in /vendor/etc/init/hw/init.qti.kernel.rc. The kernel
 # starts the CPU clusters on the performance governor, which holds them at
