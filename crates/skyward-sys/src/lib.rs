@@ -117,6 +117,20 @@ pub fn wait_prop(name: &str, value: &str, timeout: Duration) -> Result<()> {
     }
 }
 
+/// Wait until there is a file at `path`, for at most `timeout`: the kernel
+/// and ueventd make some files only a while after what has them made
+/// returns, as a driver makes its own once it has taken its device up.
+pub fn wait_file(path: &Path, timeout: Duration) -> Result<()> {
+    let until = Instant::now() + timeout;
+    while !path.exists() {
+        if Instant::now() >= until {
+            bail!("{} is not there after {} ms", path.display(), timeout.as_millis());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    Ok(())
+}
+
 /// Where a power request sends the device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Power {
@@ -601,6 +615,84 @@ mod tests {
     fn kernel_log_lines_lose_their_levels() {
         let held = "<6>[    5.499346] skyward: ro.build.version.release is 16\n<3>[    6.1] dwc3 a600000.dwc3: a > b\nno level\n";
         assert_eq!(without_levels(held), "[    5.499346] skyward: ro.build.version.release is 16\n[    6.1] dwc3 a600000.dwc3: a > b\nno level\n");
+    }
+
+    #[test]
+    fn text_goes_to_the_kernel_log_a_record_for_each_line() {
+        assert_eq!(records("erasing ended: done", 963), ["erasing ended: done"]);
+        assert_eq!(records("mkfs ended with 1:\nInfo: sector size = 4096\n\nError: device is busy\n", 963), ["mkfs ended with 1:", "Info: sector size = 4096", "", "Error: device is busy"]);
+        assert_eq!(records("", 963), [""], "a record still says that something was logged");
+        assert_eq!(written("the phone slept and woke"), ["<6>skyward: the phone slept and woke\n"]);
+    }
+
+    #[test]
+    fn a_line_longer_than_a_record_is_several_cut_where_a_character_ends() {
+        let line = "x".repeat(2000);
+        let cut = records(&line, 963);
+        assert_eq!(cut.iter().map(|record| record.len()).collect::<Vec<_>>(), [963, 963, 74]);
+        assert_eq!(cut.concat(), line);
+        let exact = "y".repeat(963);
+        assert_eq!(records(&exact, 963), [exact.as_str()], "a line a record just holds is one");
+        // Each of these characters takes three bytes.
+        let wide = "擦除结束".repeat(3);
+        let cut = records(&wide, 10);
+        assert_eq!(cut, ["擦除结", "束擦除", "结束擦", "除结束"]);
+        assert_eq!(cut.concat(), wide);
+    }
+
+    /// The output of a tool that makes a filesystem, as the erase page
+    /// logs it when the tool fails, is longer than the kernel takes in one
+    /// write, and goes in whole in writes the kernel takes.
+    #[test]
+    fn no_write_to_the_kernel_log_is_longer_than_the_kernel_takes() {
+        let said = format!("erasing ended: Format failed: /system/bin/make_f2fs ended with 1: {}\n{}", "Info: ".repeat(400), "错误：设备正忙。".repeat(200));
+        let writes = written(&said);
+        assert!(writes.len() > 2);
+        for write in &writes {
+            assert!(write.len() <= RECORD_MOST, "{} bytes", write.len());
+            assert!(write.starts_with(RECORD_OPENS) && write.ends_with('\n'));
+        }
+        let logged: String = writes.iter().map(|write| &write[RECORD_OPENS.len()..write.len() - 1]).collect();
+        assert_eq!(logged, said.replace('\n', ""));
+    }
+
+    #[test]
+    fn a_failure_that_keeps_coming_is_told_of_once() {
+        let mut told = ToldOnce::new();
+        assert!(!told.untold(None), "nothing failed");
+        assert!(told.untold(Some("read status: I/O error")));
+        assert!(!told.untold(Some("read status: I/O error")), "the same a second later");
+        assert!(told.untold(Some("read capacity: no data")), "another reason");
+        assert!(!told.untold(None), "it went well");
+        assert!(told.untold(Some("read capacity: no data")), "the same reason, after it went well in between");
+    }
+
+    #[test]
+    fn a_file_made_a_while_later_is_waited_for_and_one_never_made_is_said_to_be_missing() {
+        let dir = std::env::temp_dir().join(format!("skyward-wait-file-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let late = dir.join("late");
+        let (go, told) = std::sync::mpsc::channel();
+        let maker = {
+            let late = late.clone();
+            std::thread::spawn(move || {
+                told.recv().unwrap();
+                std::thread::sleep(Duration::from_millis(50));
+                std::fs::write(late, b"").unwrap();
+            })
+        };
+        assert!(!late.exists());
+        go.send(()).unwrap();
+        wait_file(&late, Duration::from_secs(60)).unwrap();
+        assert!(late.exists(), "it came back once the file was made");
+        maker.join().unwrap();
+        wait_file(&late, Duration::ZERO).unwrap();
+        let missing = dir.join("missing");
+        let began = Instant::now();
+        let said = wait_file(&missing, Duration::from_millis(50)).unwrap_err().to_string();
+        assert!(began.elapsed() >= Duration::from_millis(50), "it waited as long as it was given");
+        assert_eq!(said, format!("{} is not there after 50 ms", missing.display()));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

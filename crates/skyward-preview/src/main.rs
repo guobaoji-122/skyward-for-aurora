@@ -1,7 +1,7 @@
 use anyhow::{anyhow, Result};
 use skyward_config::DeviceConfig;
 use skyward_info::{Battery, Boot, Charge, Cpu, DeviceInfo, PatchLevel, Storage};
-use skyward_install::{Failure, ImageKind, Outcome, Ramdisk, Reflash, Refusal, Stage};
+use skyward_install::{Failure, Filesystem, ImageKind, Outcome, Place as FlashPlace, Ramdisk, Reflash, Refusal, Stage, Target as FlashTarget};
 use skyward_net::download::{Failure as DownloadFailure, Progress};
 use skyward_net::github::{Build, Newest};
 use skyward_net::reach::Reach;
@@ -10,15 +10,16 @@ use skyward_net::supplicant::Security;
 use skyward_net::wlan::{Bands, Joined, Link, Network, Power, Stage as Joining, Traffic, Wlan};
 use skyward_systems::{Named, Other, Overview, Who};
 use skyward_ui::app::{
-    Action, Adding, App, Asked, Asking, BackupAt, BackupEnd, BackupEntry, BackupJob, BackupRefusal, Choice, Clip, Damage, Data, DownloadEnd,
+    Action, Adding, App, Asked, BackupAt, BackupEnd, BackupEntry, BackupJob, BackupRefusal, Choice, Clip, Damage, Data, DownloadEnd,
     DownloadJob, EraseStop, Field, FileKind, FileOp, FileRow, FileTask, FsAction, FsRow, Have, Held, Install, ItemEnd, JobEnd, Key, Keys,
-    MountFailure, MountRow, Part, PartKind, PartStop, Pick, Place, Screen, SkywardEnd, SkywardJob, SkywardStage, Source, Starter,
-    SystemChoice, SystemsWork, TermEnd, Touch, UsbDrive, UsbLink, SCREEN_OFF,
+    MountFailure, MountRow, Part, PartKind, PartStop, Pick, Place, Region, Screen, SkywardEnd, SkywardJob, SkywardStage, Source, State,
+    SystemChoice, SystemsWork, TermEnd, Touch, UsbDrive, UsbLink, SCREEN_OFF, listed,
 };
+use skyward_ui::canvas::Drawn;
 use skyward_ui::widgets::{self, Bar, Bolt, Cap, Layer};
 use skyward_ui::{editor, fmt, pages, Canvas, Ctx, Fonts, Lang, Theme};
-use skyward_vab::avb::{Change as AvbChange, Reading as AvbReading};
 use skyward_vab::{BootSlots, FailureCode, Hold, Slot, SnapshotState, Standing};
+use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
@@ -37,15 +38,15 @@ fn lang() -> Lang {
 }
 
 /// What a shell in the recovery writes for a few commands, colours and all.
-const SHELL_SAMPLE: &[u8] = b"nuwa:/ # getprop ro.product.device\r\nnuwa\r\n\
-nuwa:/ # ls --color=always /\r\n\
+const SHELL_SAMPLE: &[u8] = b"ishtar:/ # getprop ro.product.device\r\nishtar\r\n\
+ishtar:/ # ls --color=always /\r\n\
 \x1b[1;34macct\x1b[0m  \x1b[1;34mapex\x1b[0m  \x1b[1;36mbin\x1b[0m  \x1b[1;34mconfig\x1b[0m  \x1b[1;34mdata\x1b[0m  \x1b[1;34mdev\x1b[0m\r\n\
 \x1b[1;36metc\x1b[0m  \x1b[1;32minit\x1b[0m  \x1b[1;34mmetadata\x1b[0m  \x1b[1;34mmnt\x1b[0m  \x1b[1;34modm\x1b[0m\r\n\
 \x1b[1;34mproc\x1b[0m  \x1b[1;34msys\x1b[0m  \x1b[1;34msystem\x1b[0m  \x1b[1;34mtmp\x1b[0m  \x1b[1;34mvendor\x1b[0m\r\n\
-nuwa:/ # df -h /metadata\r\n\
+ishtar:/ # df -h /metadata\r\n\
 Filesystem      Size Used Avail Use% Mounted on\r\n\
 /dev/block/sda9  59M 7.0M   52M  12% /metadata\r\n\
-nuwa:/ # ";
+ishtar:/ # ";
 
 /// A script as the editor shows it: an indented line, a comment in
 /// Chinese, and lines long enough to wrap.
@@ -123,15 +124,6 @@ type Shot<'a> = (&'a str, Screen, bool, &'a DeviceInfo, Data, &'a [usize]);
 /// left unmounted.
 type MountShot<'a> = (&'a str, bool, &'a DeviceInfo, Option<MountFailure>, &'a [&'a str]);
 
-/// The vbmeta blocks a phone keeps, as the AVB page shows them: checking
-/// with `off` false, and with both checks turned off.
-fn avb_blocks(off: bool) -> Vec<AvbReading> {
-    [("vbmeta", 1u32), ("vbmeta_system", 1u32)]
-        .into_iter()
-        .map(|(name, algorithm)| AvbReading { name: name.to_string(), flags: if off { 3 } else { 0 }, algorithm })
-        .collect()
-}
-
 /// File name, page, dark theme, and what to set before the page is drawn.
 type PageShot<'a> = (&'a str, Screen, bool, &'a dyn Fn(&mut App));
 
@@ -144,6 +136,7 @@ fn main() -> Result<()> {
         None => Lang::Hans,
     };
     LANG.set(lang).expect("the language is chosen once");
+    skyward_ui::canvas::watch_texts();
 
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let font_path = font_path()?;
@@ -153,7 +146,7 @@ fn main() -> Result<()> {
         eprintln!("axis {tag}: {min}..{max} (default {def})");
     }
 
-    let cfg = DeviceConfig::load(root.join("devices/aurora.toml"))?;
+    let cfg = DeviceConfig::load(root.join("devices/nezha.toml"))?;
     let (w, h) = (cfg.display.width, cfg.display.height);
     let ppd = cfg.display.density as f32 / 160.0;
     let light = Theme::light(w, h, ppd);
@@ -172,7 +165,7 @@ fn main() -> Result<()> {
         _ => {}
     }
 
-    let info = nuwa(&cfg);
+    let info = nezha(&cfg);
     let pending = DeviceInfo { snapshot: SnapshotState::Snapshotted, ..info.clone() };
     let pattern = Data::Locked { user: 0, keys: Keys::Pattern, checking: false };
     // Whole pages, the way a long screenshot shows them. The About page's
@@ -212,7 +205,13 @@ fn main() -> Result<()> {
 
     // The sideload page through an install, as the installer tells it.
     let recovery = ImageKind::Boot { kernel: false, ramdisk: Ramdisk::Recovery };
-    let installing: [(&str, bool, Install); 17] = [
+    let slotted = |name: &str| FlashTarget { name: name.into(), place: FlashPlace::Slotted };
+    // A filesystem image named for vendor, which fits every logical
+    // partition of a Xiaomi 13 Ultra.
+    let logical: Vec<FlashTarget> = ["vendor", "odm", "product", "system", "system_dlkm", "system_ext", "vendor_dlkm", "mi_ext"]
+        .map(|name| FlashTarget { name: name.into(), place: FlashPlace::Logical })
+        .to_vec();
+    let installing: [(&str, bool, Install); 22] = [
         ("30-sideload-waiting", false, Install::Waiting),
         ("31-sideload-checking", false, Install::Checking { size: 7_103_043_868, stage: None }),
         (
@@ -223,7 +222,40 @@ fn main() -> Result<()> {
         (
             "32-sideload-choosing",
             false,
-            Install::Choosing(Choice { kind: recovery, size: 43_257_856, partitions: vec!["recovery"], partition: 0, pick: Pick::Current }),
+            Install::Choosing(Choice { kind: recovery, size: 43_257_856, partitions: vec![slotted("recovery")], partition: 0, pick: Pick::Current }),
+        ),
+        (
+            "204-flash-choosing-logical",
+            false,
+            Install::Choosing(Choice {
+                kind: ImageKind::Filesystem(Filesystem::Erofs),
+                size: 1_610_612_736,
+                partitions: logical,
+                partition: 0,
+                pick: Pick::Current,
+            }),
+        ),
+        (
+            "204-flash-choosing-super-dark",
+            true,
+            Install::Choosing(Choice {
+                kind: ImageKind::Super,
+                size: 9_663_676_416,
+                partitions: vec![FlashTarget { name: "super".into(), place: FlashPlace::Single }],
+                partition: 0,
+                pick: Pick::Current,
+            }),
+        ),
+        (
+            "204-flash-choosing-named",
+            false,
+            Install::Choosing(Choice { kind: ImageKind::Other, size: 314_572_800, partitions: vec![slotted("modem")], partition: 0, pick: Pick::Both }),
+        ),
+        ("204-flash-resizing-dark", true, Install::Flashing { partition: "vendor".into(), stage: Some(Stage::Resizing) }),
+        (
+            "204-flash-flashed-super",
+            false,
+            Install::Finished { outcome: Outcome::Flashed { partition: "super".into(), slots: Vec::new() }, damage: None },
         ),
         (
             "33-sideload-writing-dark",
@@ -243,19 +275,19 @@ fn main() -> Result<()> {
                 overwriting: false,
             },
         ),
-        ("35-sideload-flashing", false, Install::Flashing { partition: "boot", stage: Some(Stage::Flashing { done: 300, total: 800 }) }),
+        ("35-sideload-flashing", false, Install::Flashing { partition: "boot".into(), stage: Some(Stage::Flashing { done: 300, total: 800 }) }),
         ("36-sideload-installed", false, Install::Finished { outcome: Outcome::Installed { slot: Slot::A, wipe: false }, damage: None }),
         ("96-sideload-light-wipes", false, Install::Confirming { version: Some("OS3.0.306.0.WMACNXM".into()), wipe: true }),
         ("18-install-ready", false, Install::Confirming { version: Some("OS3.0.306.0.WMACNXM".into()), wipe: false }),
         (
             "37-sideload-flashed-recovery-dark",
             true,
-            Install::Finished { outcome: Outcome::Flashed { partition: "recovery", slots: vec![Slot::A, Slot::B] }, damage: None },
+            Install::Finished { outcome: Outcome::Flashed { partition: "recovery".into(), slots: vec![Slot::A, Slot::B] }, damage: None },
         ),
         (
             "38-sideload-refused",
             false,
-            Install::Finished { outcome: Outcome::Refused(Refusal::OtherDevice("nuwa".into())), damage: None },
+            Install::Finished { outcome: Outcome::Refused(Refusal::OtherDevice("ishtar".into())), damage: None },
         ),
         (
             "39-sideload-failed",
@@ -323,10 +355,10 @@ fn main() -> Result<()> {
     // The pages the remaining features open, each with what it would show.
     let made = |place, made, size, parts, system: &str| {
         let held = Held { made, size, parts, device: cfg.device.codename.clone(), system: Some(system.into()), slot: Some(Slot::B) };
-        BackupEntry { place, name: fmt::stamp(made, 0), held: Ok(held) }
+        BackupEntry { place, name: fmt::stamp(made, State::default().zone()), held: Ok(held) }
     };
     let backups = vec![
-        made(Place::Storage, 1_792_348_260, 6_214_000_000, [true, true, false, true, false], "OS4.0.4.0.XPACNXM"),
+        made(Place::Storage, 1_792_348_260, 58_214_000_000, [true; 5], "OS4.0.4.0.XPACNXM"),
         made(Place::UsbDrive, 1_791_830_000, 141_000_000, [true, false, false, false, false], "OS4.0.3.0.XPACNXM"),
         BackupEntry {
             place: Place::Storage,
@@ -368,7 +400,7 @@ fn main() -> Result<()> {
         app.set_files("/sdcard/Download".into(), Ok(sample_download()), LISTED);
         app.state.file = sample_download().into_iter().find(|e| e.name == name);
     };
-    let ota = "/sdcard/Download/OTA_nuwa_OS3.0.305.0.WMACNXM_20260412_full_package_signed_for_recovery_install.zip";
+    let ota = "/sdcard/Download/OTA_ishtar_OS3.0.305.0.WMACNXM_20260412_full_package_signed_for_recovery_install.zip";
     let copying = || FileTask::Copy { path: ota.into(), into: "/sdcard/Skyward".into() };
     let from_storage = |app: &mut App, install: Install| {
         app.state.source = Source::File(Place::Storage);
@@ -380,7 +412,7 @@ fn main() -> Result<()> {
         let mut lines = vec![
             " ",
             "******************************",
-            "  Example ROM 2.1 for nuwa",
+            "  Example ROM 2.1 for ishtar",
             "******************************",
             " ",
             "- 正在检查设备型号",
@@ -398,7 +430,7 @@ fn main() -> Result<()> {
     };
     let script = |app: &mut App, install: Install, failed: bool| {
         from_storage(app, install);
-        app.state.package_name = Some("ExampleROM-2.1-nuwa.zip".into());
+        app.state.package_name = Some("ExampleROM-2.1-ishtar.zip".into());
         app.state.script_output = said(failed);
     };
     let usb_page = Screen::Choose(Place::UsbDrive);
@@ -421,7 +453,7 @@ fn main() -> Result<()> {
         ("19-choose-usb-light", usb_page, false, &|app| {
             app.set_usb_drive(Some(UsbDrive::Shown));
             let made = 1_790_380_800;
-            let rows = vec![folder("ROMs", 4, made), file("boot.img", 100_663_296, made), file("nuwa-ota-OS3.0.306.0.WMACNXM.zip", 7_103_043_868, made)];
+            let rows = vec![folder("ROMs", 4, made), file("boot.img", 100_663_296, made), file("ishtar-ota-OS3.0.306.0.WMACNXM.zip", 7_103_043_868, made)];
             app.set_place(Place::UsbDrive, String::new(), Ok(rows), LISTED);
         }),
         ("20-install-usb-checking", Screen::Installing, false, &|app| {
@@ -445,7 +477,7 @@ fn main() -> Result<()> {
             from_storage(app, Install::Finished { outcome: Outcome::Refused(Refusal::Unknown), damage: None })
         }),
         ("20-install-storage-failed", Screen::Installing, false, &|app| {
-            let gone = "read /sdcard/Download/OTA_nuwa_OS3.0.305.0.WMACNXM.zip: Input/output error (os error 5)";
+            let gone = "read /sdcard/Download/OTA_ishtar_OS3.0.305.0.WMACNXM.zip: Input/output error (os error 5)";
             from_storage(app, Install::Finished { outcome: Outcome::Failed(Failure::Unreadable(gone.into())), damage: Some(Damage::System) })
         }),
         ("20-install-script-confirming", Screen::Installing, false, &|app| {
@@ -508,10 +540,10 @@ fn main() -> Result<()> {
         ("46-restore-light-none", Screen::Restore, false, &|_| {}),
         ("47-restore-light", Screen::Restore, false, &|app| app.set_backups(backups.clone())),
         ("48-restore-backup-light", Screen::RestoreBackup, false, &|app| {
-            app.state.restore = Some((backups[0].clone(), [true, false, false, true, false]));
+            app.state.restore = Some((backups[0].clone(), [true, false, true, true, true]));
         }),
         ("48-restore-backup-dark-deleting", Screen::RestoreBackup, true, &|app| {
-            app.state.restore = Some((backups[0].clone(), [true, true, false, true, false]));
+            app.state.restore = Some((backups[0].clone(), [true, true, false, false, true]));
             app.state.asking_delete = true;
         }),
         ("48-restore-backup-light-other-version", Screen::RestoreBackup, false, &|app| {
@@ -519,18 +551,6 @@ fn main() -> Result<()> {
         }),
         ("48-restore-backup-light-unreadable", Screen::RestoreBackup, false, &|app| {
             app.state.restore = Some((backups[2].clone(), [false; 5]));
-        }),
-        ("48-restore-backup-light-chain-only", Screen::RestoreBackup, false, &|app| {
-            let held = Held {
-                made: 1_792_372_070,
-                size: 230_162_432,
-                parts: [false, false, false, false, true],
-                device: cfg.device.codename.clone(),
-                system: Some("OS3.0.308.0.WNACNXM".into()),
-                slot: Some(Slot::B),
-            };
-            let entry = BackupEntry { place: Place::Storage, name: "20261103-234430".into(), held: Ok(held) };
-            app.state.restore = Some((entry, [false; 5]));
         }),
         ("100-backup-job-light-measuring", Screen::BackupJob, false, &|app| app.state.backup_job = job(false, Vec::new(), None, None)),
         ("101-backup-job-light", Screen::BackupJob, false, &|app| {
@@ -561,33 +581,10 @@ fn main() -> Result<()> {
             app.state.backup_job = job(true, plan(), at, Some(BackupEnd::Failed("write /dev/block/dm-61: Input/output error (os error 5)".into())))
         }),
         ("109-restore-job-dark-refused", Screen::BackupJob, true, &|app| {
-            app.state.backup_job = job(true, Vec::new(), None, Some(BackupEnd::Refused(BackupRefusal::DataReset)))
+            let older = BackupRefusal::OlderAndroid { was: "17".into(), now: "16".into() };
+            app.state.backup_job = job(true, Vec::new(), None, Some(BackupEnd::Refused(older)))
         }),
         ("49-advanced-light", Screen::Advanced, false, &|_| {}),
-        ("49-avb-light", Screen::Avb, false, &|app| app.set_avb(Ok(avb_blocks(false)), Some("enforcing".into()))),
-        ("49-avb-dark-off", Screen::Avb, true, &|app| {
-            app.set_avb(Ok(avb_blocks(true)), Some("enforcing".into()));
-            app.state.avb_result = Some(Ok(vec![
-                AvbChange { name: "vbmeta".into(), before: 0, after: 3, kept: Some("/mnt/logfs/skyward/avb/vbmeta_b-0x00000000-1793681979.img".into()) },
-                AvbChange { name: "vbmeta_system".into(), before: 0, after: 3, kept: Some("/mnt/logfs/skyward/avb/vbmeta_system_b-0x00000000-1793681979.img".into()) },
-            ]));
-        }),
-        ("49-avb-light-nowhere-to-keep", Screen::Avb, false, &|app| {
-            app.set_avb(Ok(avb_blocks(true)), Some("enforcing".into()));
-            app.state.avb_result = Some(Err(
-                "no folder would keep a copy of the blocks, so nothing was changed (/mnt/logfs/skyward/avb: read-only file system; /sdcard/Skyward/avb: the data partition is not open)"
-                    .into(),
-            ));
-        }),
-        ("49-bcb-light", Screen::Bcb, false, &|app| {
-            app.set_starter(Ok(Starter {
-                command: "boot-recovery".into(),
-                asks: Asking::PromptWipeData,
-                reason: Some("fs_mgr_mount_all".into()),
-                args: vec!["--prompt_and_wipe_data".into(), "--reason=fs_mgr_mount_all".into()],
-            }))
-        }),
-        ("49-bcb-dark-empty", Screen::Bcb, true, &|app| app.set_starter(Ok(Starter::default()))),
         ("50-files-light", Screen::Files, false, &|app| app.set_files("/".into(), Ok(sample_root()), LISTED)),
         ("51-files-dark", Screen::Files, true, &|app| app.set_files("/".into(), Ok(sample_root()), LISTED)),
         ("52-file-info-light", Screen::FileInfo, false, &|app| app.state.file = sample_root().into_iter().find(|e| e.name == "init.environ.rc")),
@@ -735,7 +732,7 @@ fn main() -> Result<()> {
             app.part_at(1);
         }),
         ("168-installing-light-asked-locked", Screen::Home, false, &|app| {
-            app.start_asked(false, "/sdcard/Download/nuwa-ota_full-OS3.0.308.0.WMACNXM-user-16.0.zip".into());
+            app.start_asked(false, "/sdcard/Download/ishtar-ota_full-OS3.0.308.0.WMACNXM-user-16.0.zip".into());
             app.asked_locked(0, 0);
         }),
         ("169-installing-dark-asked-opening", Screen::Home, true, &|app| {
@@ -783,9 +780,9 @@ fn main() -> Result<()> {
             app.part_work_ended(Ok(()), 0);
         }),
         ("178-file-info-light-package", Screen::FileInfo, false, &|app| {
-            in_download(app, "OTA_nuwa_OS3.0.305.0.WMACNXM_20260412_full_package_signed_for_recovery_install.zip")
+            in_download(app, "OTA_ishtar_OS3.0.305.0.WMACNXM_20260412_full_package_signed_for_recovery_install.zip")
         }),
-        ("179-file-info-dark-image", Screen::FileInfo, true, &|app| in_download(app, "skyward-recovery-nuwa.img")),
+        ("179-file-info-dark-image", Screen::FileInfo, true, &|app| in_download(app, "skyward-recovery-ishtar.img")),
         ("180-install-opened-light-checking", Screen::Installing, false, &|app| {
             app.state.source = Source::Opened { drive: false };
             app.state.install = Install::Checking { size: 7_014_220_000, stage: None };
@@ -895,12 +892,25 @@ fn main() -> Result<()> {
         ("75-terminal-light-ended", Screen::Terminal, false, &|app| {
             let (rows, cols) = app.term_size(&fonts);
             app.term_started(rows, cols);
-            app.term_output(b"nuwa:/ # exit\r\n");
+            app.term_output(b"ishtar:/ # exit\r\n");
             app.term_ended(TermEnd::Exited(0));
         }),
         ("55-language-light", Screen::Language, false, &|_| {}),
-        ("56-time-zone-light", Screen::TimeZone, false, &|_| {}),
-        ("56-time-zone-dark-london", Screen::TimeZone, true, &|app| app.state.time_zone = 5),
+        ("56-time-zone-light-system", Screen::TimeZone, false, &|app| app.set_system_zone("Asia/Shanghai").expect("a zone the recovery carries")),
+        ("56-time-zone-light-system-unlisted", Screen::TimeZone, false, &|app| app.set_system_zone("Asia/Kabul").expect("a zone the recovery carries")),
+        ("56-time-zone-dark-chosen", Screen::TimeZone, true, &|app| {
+            app.set_system_zone("Europe/Rome").expect("a zone the recovery carries");
+            app.state.follow_system_zone = false;
+            app.state.time_zone = listed("Europe/London").expect("London is listed");
+        }),
+        ("56-time-zone-light-no-system", Screen::TimeZone, false, &|_| {}),
+        ("56-time-zones-light-americas", Screen::TimeZones(Region::Americas), false, &|_| {}),
+        ("56-time-zones-dark-europe-africa", Screen::TimeZones(Region::EuropeAfrica), true, &|app| {
+            app.state.time_zone = listed("Europe/London").expect("London is listed");
+        }),
+        ("56-time-zones-light-russia", Screen::TimeZones(Region::Russia), false, &|_| {}),
+        ("56-time-zones-light-asia", Screen::TimeZones(Region::Asia), false, &|_| {}),
+        ("56-time-zones-light-oceania", Screen::TimeZones(Region::Oceania), false, &|_| {}),
         ("57-logs-light", Screen::Logs, false, &|_| {}),
         ("113-update-light-waiting", Screen::Update, false, &|app| app.set_update(Standing::Waiting)),
         ("114-update-dark-merging", Screen::Update, true, &|app| app.set_update(Standing::Merging(0.37))),
@@ -1017,19 +1027,6 @@ fn main() -> Result<()> {
         ("89-decrypt-light-open", Screen::Decrypt, false, &|app| app.data_waiting(None)),
         ("90-decrypt-dark-failed", Screen::Decrypt, true, &|app| {
             app.data_failed("android.hardware.security.keymint.IKeyMintDevice/default is not running".into())
-        }),
-        // The shape a real failure takes: the reason, then one line for each
-        // service that would not stay up. Long enough that a page drawn one
-        // screen tall would lose its end.
-        ("90b-decrypt-light-failed-long", Screen::Decrypt, false, &|app| {
-            app.data_failed(concat!(
-                "none of user 0's 2 blobs opened: android.hardware.weaver.IWeaver/default is not running; ",
-                "the phone's weaver has to be started first\n",
-                "— /vendor/bin/hw/android.hardware.weaver-service.nxp: CANNOT LINK EXECUTABLE ",
-                "\"/vendor/bin/hw/android.hardware.weaver-service.nxp\": library \"libnxp_weaver.so\" not found\n",
-                "— /vendor/bin/hw/android.hardware.weaver-service.nxp: pid 1234 ended: exit status: 1"
-            )
-            .into())
         }),
         ("91-wipe-light-all", Screen::Wipe, false, &|app| app.state.wipe[0] = true),
         ("92-wipe-dark-parts-cache", Screen::Wipe, true, &|app| {
@@ -1391,9 +1388,9 @@ fn sample_download() -> Vec<FileRow> {
         folder("安装包", 68, this_year),
         file("1d9bf122-130e-4db7-ae55-460c84819f0e.pdf", 1_090_000, this_year),
         file("2021一带一路暨金砖大赛之物联网技术及其在智慧城市与工业互联网领域的应用创新赛表彰文件.pdf", 634_960, earlier),
-        file("OTA_nuwa_OS3.0.305.0.WMACNXM_20260412_full_package_signed_for_recovery_install.zip", 7_014_220_000, this_year),
+        file("OTA_ishtar_OS3.0.305.0.WMACNXM_20260412_full_package_signed_for_recovery_install.zip", 7_014_220_000, this_year),
         file("README.txt", 900, today),
-        file("skyward-recovery-nuwa.img", 104_857_600, today),
+        file("skyward-recovery-ishtar.img", 104_857_600, today),
     ]
 }
 
@@ -1404,7 +1401,7 @@ fn sample_types() -> Vec<FileRow> {
     let mut rows: Vec<FileRow> = [
         ("boot.img", 100_663_296),
         ("IMG_20261021_143005.jpg", 4_812_000),
-        ("update-nuwa.zip", 1_402_000_000),
+        ("update-ishtar.zip", 1_402_000_000),
         ("app-release.apk", 11_300_000),
         ("recovery.log", 486_000),
         ("VID_20261020_201512.mp4", 182_400_000),
@@ -1507,13 +1504,13 @@ fn router_link() -> Link {
     }
 }
 
-/// A newer system than the 13 Pro's own, as the update server tells of
+/// A newer system than the 17 Ultra's own, as the update server tells of
 /// one.
 fn newest() -> Release {
     Release {
-        version: "OS4.0.25.0.XEOCNXM".into(),
-        name: "nuwa-ota_full-OS4.0.25.0.XEOCNXM-user-17.0-3f2a9c81d4.zip".into(),
-        urls: vec!["https://ultimateota.d.miui.com/OS4.0.25.0.XEOCNXM/nuwa-ota_full-OS4.0.25.0.XEOCNXM-user-17.0-3f2a9c81d4.zip".into()],
+        version: "OS4.0.6.0.XPACNXM".into(),
+        name: "nezha-ota_full-OS4.0.6.0.XPACNXM-user-17.0-3f2a9c81d4.zip".into(),
+        urls: vec!["https://ultimateota.d.miui.com/OS4.0.6.0.XPACNXM/nezha-ota_full-OS4.0.6.0.XPACNXM-user-17.0-3f2a9c81d4.zip".into()],
         md5: "3f2a9c81d4e05b7a6c1e9d2f8b7a6c5d".into(),
         size: "7.1G".into(),
         length: Some(7_572_375_802),
@@ -1555,6 +1552,7 @@ fn opened(screen: Screen, w: u32, h: u32, ppd: f32) -> App {
     let mut app = App::new(screen, w, h, ppd);
     app.state.lang = lang();
     app.state.data = Data::Open;
+    app.set_now(LISTED);
     app
 }
 
@@ -1591,29 +1589,30 @@ fn whole_page(app: &mut App, f: &Fonts, info: &DeviceInfo) -> Canvas {
 
 /// Xiaomi 17 Ultra by Leica as `skyward info` read it on 2026-10-18 (the
 /// config supplies the SoC name, panel and screen size).
-fn nuwa(cfg: &DeviceConfig) -> DeviceInfo {
+fn nezha(cfg: &DeviceConfig) -> DeviceInfo {
     DeviceInfo {
-        model: "Xiaomi 13 Pro".into(),
+        model: "Xiaomi 17 Ultra by Leica".into(),
         codename: cfg.device.codename.clone(),
         soc: cfg.device.soc.clone(),
-        cpu: Cpu { cores: 8, max_khz: Some(3_187_200) },
-        ram_kib: 11_932_672,
+        cpu: Cpu { cores: 8, max_khz: Some(4_608_000) },
+        ram_kib: 15_472_464,
         panel: Some((cfg.display.width, cfg.display.height)),
         screen: cfg.display.diagonal,
-        os_version: Some("OS4.0.24.0.XEOCNXM".into()),
+        os_version: Some("OS4.0.4.0.XPACNXM".into()),
         android: Some("17".into()),
         locale: Some("zh-CN".into()),
+        time_zone: Some("Asia/Shanghai".into()),
         security_patch: Some(PatchLevel { year: 2026, month: 10, day: 1 }),
-        kernel: "5.15.178-android13-8-g9c4d2e71f0a2-ab10502974-4k".into(),
-        storage: Storage { total: 256_087_425_024, free: Some(231_500_000_000) },
+        kernel: "6.12.69-android16-6-g43b5ab7e247d-abogki561813157-4k".into(),
+        storage: Storage { total: 1_039_535_157_248, free: Some(620_652_802_048) },
         battery: Some(Battery {
             level: 95,
             charge: Charge::Charging,
             temp: Some(350),
             health: Some("Good".into()),
             cycles: Some(300),
-            design: Some(4_820_000),
-            full: Some(4_655_000),
+            design: Some(6_800_000),
+            full: Some(6_543_000),
             voltage: Some(4_442_000),
             // The recovery has no fast charging handshake with the charger.
             quick: false,
@@ -1669,6 +1668,11 @@ fn font_path() -> Result<PathBuf> {
     Err(anyhow!("no font found; set SKYWARD_FONT to a .ttf/.ttc path"))
 }
 
+/// Write `canvas` as a PNG, and say which of the texts drawn since the last
+/// one was written did not fit its place: among the names the samples make
+/// long on purpose, a text the language writes too long. A text is cut
+/// short where it has a room to end in; where it has none, it runs past
+/// the screen's edge or into the text beside it.
 fn write_png(path: &Path, canvas: &Canvas) -> Result<()> {
     let file = File::create(path)?;
     let w = BufWriter::new(file);
@@ -1676,5 +1680,35 @@ fn write_png(path: &Path, canvas: &Canvas) -> Result<()> {
     enc.set_color(png::ColorType::Rgba);
     enc.set_depth(png::BitDepth::Eight);
     enc.write_header()?.write_image_data(&canvas.data)?;
+    let shot = path.file_stem().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let watched = skyward_ui::canvas::take_watched();
+    for text in &watched.cut {
+        println!("cut short in {shot}: {text}");
+    }
+    for (text, part) in &watched.smaller {
+        println!("set at {:.0}% in {shot}: {text}", part * 100.0);
+    }
+    // Of what was drawn for this picture, only what was drawn on a canvas
+    // of its size lies where the picture shows it; a text drawn again in
+    // the same place, as a page drawn twice draws it, is one text.
+    let runs: Vec<&Drawn> = watched.drawn.iter().filter(|run| run.canvas == (canvas.w, canvas.h) && !run.text.trim().is_empty()).collect();
+    let mut said = BTreeSet::new();
+    for (k, run) in runs.iter().enumerate() {
+        if (run.left < -EDGE || run.right > canvas.w as f32 + EDGE) && said.insert(run.text.clone()) {
+            println!("past the edge in {shot}: {}", run.text);
+        }
+        for other in &runs[k + 1..] {
+            let same = run.text == other.text && run.left == other.left && run.top == other.top;
+            let across = run.left.max(other.left) + EDGE < run.right.min(other.right);
+            let down = run.top.max(other.top) + EDGE < run.bottom.min(other.bottom);
+            if !same && across && down && said.insert(format!("{}\n{}", run.text, other.text)) {
+                println!("overlap in {shot}: {} | {}", run.text, other.text);
+            }
+        }
+    }
     Ok(())
 }
+
+/// How far, in pixels, a text's box may reach past the screen's edge or
+/// into another's before the preview says so.
+const EDGE: f32 = 1.0;
