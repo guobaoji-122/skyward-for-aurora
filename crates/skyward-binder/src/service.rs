@@ -92,15 +92,30 @@ pub fn version(service: &crate::driver::Handle, interface: &str) -> Result<i32> 
 #[cfg(target_os = "android")]
 pub fn find<'a>(binder: &'a crate::driver::Binder, name: &str) -> Result<Option<crate::driver::Handle<'a>>> {
     let directory = binder.directory()?;
-    let mut call = Parcel::call(DIRECTORY);
-    call.string(name);
-    let reply = directory.transact(methods()?.check_service, &call).with_context(|| format!("look up {name}"))?;
-    let mut read = reply.read();
-    status::ok(&mut read).with_context(|| format!("look up {name}"))?;
-    match read.object().with_context(|| format!("read what the directory answered for {name}"))? {
-        Some(handle) => Ok(Some(crate::driver::Handle::hold(binder, handle)?)),
-        None => Ok(None),
+    // A directory that answers at another numbering than the one this
+    // recovery calls it by takes the lookup for a method it cannot make,
+    // and says so instead of answering nothing. Asking at both the
+    // numberings that declare the two lookups always reaches one of them:
+    // a lookup answers nothing for a name nothing has registered, so the
+    // first answer that comes back is the directory's.
+    let check = methods()?.check_service;
+    let mut last = anyhow::anyhow!("the service directory was not asked for {name}");
+    for code in [check, if check == 3 { 2 } else { 3 }] {
+        let mut call = Parcel::call(DIRECTORY);
+        call.string(name);
+        let asked = (|| -> Result<Option<u32>> {
+            let reply = directory.transact(code, &call).with_context(|| format!("look up {name}"))?;
+            let mut read = reply.read();
+            status::ok(&mut read).with_context(|| format!("look up {name}"))?;
+            read.object().with_context(|| format!("read what the directory answered for {name}"))
+        })();
+        match asked {
+            Ok(Some(number)) => return crate::driver::Handle::hold(binder, number).map(Some),
+            Ok(None) => return Ok(None),
+            Err(e) => last = e,
+        }
     }
+    Err(last)
 }
 
 /// Register the object this program serves under `number`, through
@@ -124,14 +139,28 @@ pub fn add(binder: &crate::driver::Binder, name: &str, number: u64) -> Result<()
 #[cfg(target_os = "android")]
 pub fn names(binder: &crate::driver::Binder) -> Result<Vec<String>> {
     let directory = binder.directory()?;
-    let mut call = Parcel::call(DIRECTORY);
-    call.i32(DUMP_PRIORITY_ALL);
-    let reply = directory.transact(methods()?.list_services, &call).context("list what has registered")?;
-    let mut read = reply.read();
-    status::ok(&mut read).context("list what has registered")?;
-    let count = read.i32().context("read how many have registered")?;
-    anyhow::ensure!(count >= 0, "the directory says {count} have registered");
-    (0..count).map(|_| read.string().context("read a registered name")).collect()
+    // As in find(): the listing is asked for at every numbering it is
+    // declared at, and the first that answers with names is the one the
+    // directory keeps to.
+    let list = methods()?.list_services;
+    let mut last = anyhow::anyhow!("the service directory was not asked what has registered");
+    for code in [list, 6, 4] {
+        let mut call = Parcel::call(DIRECTORY);
+        call.i32(DUMP_PRIORITY_ALL);
+        let asked = (|| -> Result<Vec<String>> {
+            let reply = directory.transact(code, &call).context("list what has registered")?;
+            let mut read = reply.read();
+            status::ok(&mut read).context("list what has registered")?;
+            let count = read.i32().context("read how many have registered")?;
+            anyhow::ensure!((0..4096).contains(&count), "the directory says {count} have registered");
+            (0..count).map(|_| read.string().context("read a registered name")).collect()
+        })();
+        match asked {
+            Ok(names) => return Ok(names),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
 }
 
 /// The process that serves an object.

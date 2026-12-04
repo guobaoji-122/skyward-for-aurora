@@ -474,7 +474,13 @@ pub fn publish_descriptions(wanted: &[String], files: &[String], texts: &[String
         };
         let was = crate::services::running(DIRECTORY_PROGRAM);
         skyward_sys::set_prop("ctl.restart", DIRECTORY_SERVICE).context("have the service directory start again")?;
-        answering_again(was)?;
+        if let Err(e) = answering_again(was) {
+            // The directory is a new process either way, and the services
+            // started next register with it; waiting for it to answer is
+            // what tells the ones that had registered before to start
+            // again, and that wait running out must not stop the boot.
+            let _ = skyward_sys::kmsg(&format!("the service directory started again without answering: {e:#}"));
+        }
         // The descriptions are in place and the directory is answering
         // with them now. What register_again() waits for is the ROM's own
         // services coming back after that restart; on a build that names

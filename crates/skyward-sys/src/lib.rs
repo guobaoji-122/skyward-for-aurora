@@ -477,9 +477,12 @@ pub fn log_disk_mounted() -> bool {
 /// that take the fewest: 1024 less the 48 a kernel that names the caller
 /// of each record keeps for what it puts before one. A longer write is
 /// turned away whole.
+#[allow(dead_code)]
 const RECORD_OPENS: &str = "<6>skyward: ";
+#[allow(dead_code)]
 const RECORD_MOST: usize = 1024 - 48;
 /// What is written to the kernel log for `text`, a write for each record.
+#[allow(dead_code)]
 fn records(text: &str, most: usize) -> Vec<&str> {
     let mut records = Vec::new();
     for mut line in text.lines() {
@@ -500,6 +503,7 @@ fn records(text: &str, most: usize) -> Vec<&str> {
     records
 }
 
+#[allow(dead_code)]
 fn written(text: &str) -> Vec<String> {
     records(text, RECORD_MOST - RECORD_OPENS.len() - 1).into_iter().map(|record| format!("{RECORD_OPENS}{record}\n")).collect()
 }
@@ -556,10 +560,10 @@ pub fn kmsg(line: &str) -> Result<()> {
 /// fails for it; the lines the session goes on making stay in [`LOG`].
 fn stop_lasting(why: &str) {
     LONG_STOPPED.store(true, Ordering::Relaxed);
-    if let Some(held) = KEPT_LONG.get() {
-        if let Ok(mut held) = held.lock() {
-            *held = None;
-        }
+    if let Some(held) = KEPT_LONG.get()
+        && let Ok(mut held) = held.lock()
+    {
+        *held = None;
     }
     note(&format!("{why}; the session's lines stay in {LOG}"));
 }
