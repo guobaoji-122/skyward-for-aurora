@@ -1,4 +1,44 @@
 use crate::app::Screen;
+use pinyin::ToPinyin;
+
+/// The pinyin initials of a name, with Latin letters and digits kept: 微信
+/// gives `wx`, `WeChat` gives `wechat`.
+pub fn initials(name: &str) -> String {
+    let mut out = String::new();
+    for ch in name.chars() {
+        if let Some(py) = ch.to_pinyin() {
+            out.push_str(&py.first_letter().to_ascii_lowercase());
+        } else if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        }
+    }
+    out
+}
+
+/// The pinyin of a name, without tones, with Latin letters and digits kept.
+fn plain(name: &str) -> String {
+    let mut out = String::new();
+    for ch in name.chars() {
+        if let Some(py) = ch.to_pinyin() {
+            out.push_str(py.plain());
+        } else if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        }
+    }
+    out
+}
+
+/// Whether a file or folder name matches `query`, by its own letters or by
+/// its Chinese name's pinyin or pinyin initials.
+pub fn file_matches(name: &str, query: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return true;
+    }
+    let lower = name.to_lowercase();
+    lower.contains(&query) || initials(name).contains(&query) || plain(name).contains(&query)
+}
+
 use crate::lang::{Lang, Text};
 
 /// A feature or partition the search finds, and the page it opens.
@@ -168,6 +208,16 @@ pub fn find_on(query: &str, l: Lang, offers: impl Fn(Screen) -> bool) -> Vec<&'s
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chinese_name_matches_its_pinyin_and_initials() {
+        assert_eq!(initials("微信"), "wx");
+        assert!(file_matches("微信", "wx"));
+        assert!(file_matches("微信", "weixin"));
+        assert!(file_matches("微信", "微"));
+        assert!(file_matches("WeChat", "wechat"));
+        assert!(!file_matches("微信", "qq"));
+    }
 
     fn titles(query: &str) -> Vec<&'static str> {
         find(query, Lang::Hans).iter().map(|e| Lang::Hans.pick(e.title)).collect()

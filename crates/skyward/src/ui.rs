@@ -2,6 +2,7 @@ use crate::backup;
 use crate::decrypt::{self, Decryptor};
 use crate::filework;
 use crate::haptics::Haptics;
+use crate::magisk;
 use crate::relabel;
 use crate::input::{monotonic_ms, Event, Inputs};
 use crate::merge;
@@ -2644,6 +2645,102 @@ impl Pages<'_> {
             }
             Effect::ReadDir(folder) => list(&mut self.app, folder)?,
             Effect::ReadPlace(place, folder) => list_place(&mut self.app, place, folder)?,
+            // Partitions that cannot be read are the page's to say.
+            Effect::ReadMagisk => {
+                if !self.app.state.data.storage_open() {
+                    self.app.set_magisk(skyward_ui::app::MagiskRoot::Locked, Ok(Vec::new()));
+                    self.app.set_magisk_version(None);
+                } else {
+                    let (root, modules) = magisk::read();
+                    self.app.set_magisk(root, modules.map_err(|e| format!("{e:#}")));
+                    self.app.set_magisk_version(magisk::version());
+                }
+            }
+            Effect::CheckMagiskUpdate => {
+                let agent = ureq::Agent::new_with_defaults();
+                let asked = agent
+                    .get("https://api.github.com/repos/topjohnwu/Magisk/releases/latest")
+                    .header("User-Agent", "Skyward")
+                    .call();
+                match asked.and_then(|mut r| r.body_mut().read_to_string()) {
+                    Ok(body) => {
+                        let tag = body
+                            .split("\"tag_name\":\"")
+                            .nth(1)
+                            .and_then(|rest| rest.split('"').next())
+                            .map(|tag| tag.trim_start_matches('v').to_string());
+                        self.app.set_magisk_latest(tag.clone());
+                        self.app.report(
+                            &match tag {
+                                Some(tag) => format!("Magisk 最新版本：{tag}"),
+                                None => "无法读取 Magisk 最新版本".into(),
+                            },
+                            now,
+                        );
+                    }
+                    Err(e) => self.app.report(&format!("检查 Magisk 更新失败：{e}"), now),
+                }
+            }
+            Effect::DownloadMagisk => {
+                let agent = ureq::Agent::new_with_defaults();
+                let result = (|| -> std::result::Result<_, String> {
+                    let mut latest = agent
+                        .get("https://api.github.com/repos/topjohnwu/Magisk/releases/latest")
+                        .header("User-Agent", "Skyward")
+                        .call()
+                        .map_err(|e| format!("{e}"))?;
+                    let body = latest.body_mut().read_to_string().map_err(|e| format!("{e}"))?;
+                    let url = body
+                        .split("\"browser_download_url\":\"")
+                        .map(|rest| rest.split('"').next().unwrap_or(""))
+                        .find(|url| url.ends_with(".apk"))
+                        .ok_or_else(|| "latest release holds no APK".to_string())?;
+                    let mut package = agent.get(url).header("User-Agent", "Skyward").call().map_err(|e| format!("{e}"))?;
+                    let bytes = package.body_mut().read_to_vec().map_err(|e| format!("{e}"))?;
+                    std::fs::write("/tmp/magisk-update.zip", &bytes).map_err(|e| format!("write /tmp/magisk-update.zip: {e}"))?;
+                    Ok(bytes.len() as u64)
+                })();
+                match result {
+                    Ok(size) => {
+                        self.app.install_downloaded("/tmp/magisk-update.zip".into(), size, now);
+                        self.installer = Some(Installer::open(
+                            PathBuf::from("/tmp/magisk-update.zip"),
+                            detach(self.programs.to_vec()),
+                            install_options(&self.app),
+                        )?);
+                        self.app.report("Magisk 已下载，开始安装", now);
+                    }
+                    Err(e) => self.app.report(&format!("下载 Magisk 失败：{e}"), now),
+                }
+            }
+            Effect::ToggleMagisk { id, path, enabled } => {
+                let result = magisk::toggle(&path, enabled);
+                if let Err(e) = &result {
+                    self.app.report(&format!("{id}: {e:#}"), now);
+                }
+                let (root, modules) = magisk::read();
+                self.app.set_magisk(root, modules.map_err(|e| format!("{e:#}")));
+            }
+            Effect::RemoveMagisk { id, path } => {
+                let result = magisk::remove(&path);
+                if let Err(e) = &result {
+                    self.app.report(&format!("{id}: {e:#}"), now);
+                }
+                let (root, modules) = magisk::read();
+                self.app.set_magisk(root, modules.map_err(|e| format!("{e:#}")));
+            }
+            Effect::InstallMagiskModule(zip) => {
+                let result = magisk::install(&zip);
+                self.app.report(
+                    &match result {
+                        Ok(()) => "模块已解压，重启后生效".into(),
+                        Err(e) => format!("安装模块失败：{e:#}"),
+                    },
+                    now,
+                );
+                let (root, modules) = magisk::read();
+                self.app.set_magisk(root, modules.map_err(|e| format!("{e:#}")));
+            }
             Effect::Paste { op, path, into, clash } => self.paste(op, path, into, clash, now)?,
             Effect::Delete(path) => {
                 ensure!(self.worker.is_none(), "work on files is under way already");

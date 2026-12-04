@@ -106,6 +106,8 @@ pub struct State {
     pub code: String,
     /// What is typed in the search field.
     pub search: String,
+    /// What is typed in the file manager's search field.
+    pub files_search: String,
     /// The on-screen keyboard's layer.
     pub layer: Layer,
     /// The key of the on-screen keyboard, or the choice of a list open over
@@ -227,6 +229,10 @@ pub struct State {
     pub queue_picking: bool,
     /// The package whose install failed, which stopped the queue there.
     pub queue_stopped: Option<String>,
+    /// Magisk, KernelSU or APatch and its modules.
+    pub magisk: Magisk,
+    /// The file manager is choosing a module zip for the Magisk page.
+    pub magisk_pick: bool,
 }
 
 impl Default for State {
@@ -277,6 +283,7 @@ impl Default for State {
             data: Data::Closed,
             code: String::new(),
             search: String::new(),
+            files_search: String::new(),
             layer: Layer::Letters,
             held: None,
             files: Folder::new("/"),
@@ -327,6 +334,8 @@ impl Default for State {
             queue_active: false,
             queue_picking: false,
             queue_stopped: None,
+            magisk: Magisk::default(),
+            magisk_pick: false,
         }
     }
 }

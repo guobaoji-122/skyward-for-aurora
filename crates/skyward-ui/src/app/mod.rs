@@ -77,6 +77,7 @@ mod frame;
 mod input;
 mod install;
 mod keys;
+mod magiskpage;
 mod manager;
 mod mount;
 mod nav;
@@ -148,6 +149,10 @@ pub enum Screen {
     /// Tools for the experienced: files, a terminal, the logs.
     Advanced,
     Files,
+    /// The file manager's search, over the folder it shows.
+    FilesSearch,
+    /// Magisk, KernelSU or APatch and the modules they run.
+    Magisk,
     /// One file, and what can be done with it.
     FileInfo,
     /// The permission bits of the entry the file page shows, a switch each.
@@ -431,6 +436,17 @@ pub enum Action {
     QueueDrop(usize),
     AodStyle,
 
+    FilesSearch,
+    ClearFilesSearch,
+    OpenOtg,
+    OpenMagisk,
+    ReadMagisk,
+    ToggleMagiskModule(usize),
+    RemoveMagiskModule(usize),
+    MagiskPickZip,
+    CheckMagiskUpdate,
+    MagiskDownload,
+
 }
 
 /// One finger, in screen pixels.
@@ -641,6 +657,13 @@ pub enum Effect {
     ReadStarter,
     ClearStarter,
     LocalSend(bool),
+
+    ReadMagisk,
+    ToggleMagisk { id: String, path: String, enabled: bool },
+    RemoveMagisk { id: String, path: String },
+    InstallMagiskModule(String),
+    CheckMagiskUpdate,
+    DownloadMagisk,
 
 }
 
@@ -1656,5 +1679,43 @@ impl App {
         self.shown = None;
         self.layer = None;
         self.dirty = true;
+    }
+}
+
+/// Magisk, KernelSU or APatch, and the modules it runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MagiskRoot {
+    Unknown,
+    Locked,
+    Absent,
+    Present(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MagiskModule {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub author: String,
+    pub description: String,
+    pub enabled: bool,
+    pub removing: bool,
+    pub path: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Magisk {
+    pub root: MagiskRoot,
+    /// The modules found, or why they could not be read.
+    pub modules: Option<Result<Vec<MagiskModule>, String>>,
+    /// The installed Magisk version, when Magisk is the root solution.
+    pub version: Option<String>,
+    /// The newest Magisk release found, if it has been checked.
+    pub latest: Option<String>,
+}
+
+impl Default for Magisk {
+    fn default() -> Self {
+        Magisk { root: MagiskRoot::Unknown, modules: None, version: None, latest: None }
     }
 }

@@ -347,6 +347,70 @@ impl App {
                 self.edits += 1;
                 self.refresh();
             }
+            Action::FilesSearch => {
+                self.state.files_search.clear();
+                self.state.layer = Layer::Letters;
+                self.open(Screen::FilesSearch);
+            }
+            Action::ClearFilesSearch => {
+                self.state.files_search.clear();
+                self.edits += 1;
+                self.refresh();
+            }
+            Action::OpenOtg => {
+                let l = self.state.lang;
+                match self.state.usb_drive.clone() {
+                    Some(UsbDrive::Shown) => {
+                        self.state.files = Folder::new(USB_DRIVE);
+                        self.open(Screen::Files);
+                        return vec![Effect::ReadDir(USB_DRIVE.into())];
+                    }
+                    Some(UsbDrive::Unreadable(why)) => self.say(&why, now),
+                    None => self.say(l.pick(USB_DRIVE_WANTED), now),
+                }
+            }
+            Action::OpenMagisk => {
+                self.open(Screen::Magisk);
+                return vec![Effect::ReadMagisk];
+            }
+            Action::ReadMagisk => return vec![Effect::ReadMagisk],
+            Action::ToggleMagiskModule(i) => {
+                if let Some(Ok(modules)) = self.state.magisk.modules.as_ref()
+                    && let Some(module) = modules.get(i)
+                {
+                    return vec![Effect::ToggleMagisk {
+                        id: module.id.clone(),
+                        path: module.path.clone(),
+                        enabled: !module.enabled,
+                    }];
+                }
+            }
+            Action::RemoveMagiskModule(i) => {
+                if let Some(Ok(modules)) = self.state.magisk.modules.as_ref()
+                    && let Some(module) = modules.get(i)
+                {
+                    return vec![Effect::RemoveMagisk { id: module.id.clone(), path: module.path.clone() }];
+                }
+            }
+            Action::MagiskPickZip => {
+                if !self.state.data.storage_open() {
+                    self.say(l.pick(["请先解密 data 分区", "請先解密 data 分割區", "Decrypt the data partition first"]), now);
+                } else {
+                    self.state.magisk_pick = true;
+                    self.open(Screen::Choose(Place::Storage));
+                    return vec![Effect::ReadPlace(Place::Storage, "/sdcard".into())];
+                }
+            }
+            Action::CheckMagiskUpdate => {
+                if matches!(self.state.magisk.root, MagiskRoot::Present(ref name) if name == "Magisk") {
+                    return vec![Effect::CheckMagiskUpdate];
+                }
+            }
+            Action::MagiskDownload => {
+                if self.state.magisk.latest.is_some() {
+                    return vec![Effect::DownloadMagisk];
+                }
+            }
             Action::OpenEntry(i) => {
                 let entry = self.state.files.entry(i).clone();
                 match entry.kind {
@@ -387,6 +451,14 @@ impl App {
                 let folder = self.state.folder(screen);
                 let entry = folder.entry(i).clone();
                 let path = folder.inside(&entry.name);
+                if self.state.magisk_pick {
+                    self.state.magisk_pick = false;
+                    if path.to_lowercase().ends_with(".zip")
+                        && matches!(entry.kind, FileKind::File | FileKind::Link { folder: false, .. })
+                    {
+                        return vec![Effect::InstallMagiskModule(path)];
+                    }
+                }
                 match entry.kind {
                     FileKind::Folder { .. } | FileKind::Link { folder: true, .. } => {
                         let scroll = self.top().1;
@@ -588,6 +660,7 @@ impl App {
     fn typing(&mut self) -> &mut String {
         match self.screen() {
             Screen::Search => &mut self.state.search,
+            Screen::FilesSearch => &mut self.state.files_search,
             Screen::Decrypt => &mut self.state.code,
             Screen::Rename => &mut self.state.new_name,
             Screen::WlanPassword => &mut self.state.password,

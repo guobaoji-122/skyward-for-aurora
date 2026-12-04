@@ -1,5 +1,9 @@
 [workspace]
 resolver = "3"
+# Vendored third-party crates kept for offline builds. It is a path
+# dependency, not a workspace member: its upstream lints must not fail our
+# -D warnings CI.
+exclude = ["vendor-pinyin"]
 members = [
     "crates/skyward",
     "crates/skyward-config",
