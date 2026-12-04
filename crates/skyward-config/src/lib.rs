@@ -206,6 +206,11 @@ pub struct Firmware {
     /// Where the file is: a path in the running recovery, or from the top
     /// of `partition`.
     pub path: String,
+    /// Other paths to try, from the top of `partition`, where the first is
+    /// absent: the folder the phone's own system writes the MAC address into
+    /// has moved between builds of the hardware.
+    #[serde(default)]
+    pub alternatives: Vec<String>,
     /// A partition the recovery does not keep mounted, which is mounted
     /// read-only while the file is read.
     #[serde(default)]

@@ -826,7 +826,15 @@ fn place(file: &Firmware) -> Result<()> {
             let at = Path::new(PARTITIONS).join(partition);
             fs::create_dir_all(&at).with_context(|| format!("make {}", at.display()))?;
             skyward_block::mount::mount_ro(&Path::new(skyward_block::BY_NAME).join(partition), &at)?;
-            let read = held(&at.join(&file.path));
+            let mut read = held(&at.join(&file.path));
+            if matches!(read, Ok(None)) {
+                for alternative in &file.alternatives {
+                    read = held(&at.join(alternative));
+                    if !matches!(read, Ok(None)) {
+                        break;
+                    }
+                }
+            }
             skyward_block::mount::umount(&at)?;
             match read {
                 Ok(bytes) => bytes,
