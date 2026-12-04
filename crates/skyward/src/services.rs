@@ -205,7 +205,28 @@ pub fn start(services: &[Service], libraries: Option<&Path>) -> Result<()> {
                 }
                 skyward_sys::kmsg(&said)?;
             }
-            ensure!(done.status.success(), "{} {} ended: {}", s.path, s.args.join(" "), done.status);
+            if !done.status.success() {
+                // A step the phone can do without that failed is named, and
+                // the ones after it still run: one that only sets something
+                // up for a program that may not be there is not a reason to
+                // stop the rest, and on a build the step was not written for
+                // it would otherwise keep the keys from being asked for at
+                // all.
+                ensure!(
+                    s.optional,
+                    "{} {} ended: {}",
+                    s.path,
+                    s.args.join(" "),
+                    done.status
+                );
+                skyward_sys::kmsg(&format!(
+                    "{} {} ended: {}; this phone does without it",
+                    s.path,
+                    s.args.join(" "),
+                    done.status
+                ))?;
+                continue;
+            }
             skyward_sys::kmsg(&format!("ran {} {}", s.path, s.args.join(" ")))?;
             continue;
         }

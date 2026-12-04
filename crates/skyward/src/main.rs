@@ -827,17 +827,26 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     // that log; returning early from this function used to leave it behind
     // in a ring buffer that goes away with the next start -- exactly when
     // it is wanted. The services' own error is still returned unchanged.
+    // The keys are asked for before the phone's own devices are started:
+    // a step written for another build of the hardware -- a radio, a modem,
+    // a sound processor -- may end badly on this one, and the data
+    // partition still has to open. What the devices do is reported after.
+    let keys_started = match &found {
+        Ok(steps) => {
+            for line in keys::describe(steps) {
+                skyward_sys::kmsg(&format!("for the phone's keys: {}", line.replace("
+  ", ", ")))?;
+            }
+            keys::start(steps, &module_folders(cfg)?)
+        }
+        Err(e) => Err(anyhow!("{e:#}")),
+    };
     let started = services::start(&services, libraries.as_deref());
     if let Err(e) = skyward_sys::keep_kernel_log() {
         let _ = skyward_sys::kmsg(&format!("the kernel log is not kept: {e:#}"));
     }
     started?;
-    let steps = found.context("make out from the phone's partitions how its keys are used")?;
-    for line in keys::describe(&steps) {
-        skyward_sys::kmsg(&format!("for the phone's keys: {}", line.replace("
-  ", ", ")))?;
-    }
-    keys::start(&steps, &module_folders(cfg)?)?;
+    keys_started?;
     agree_on_the_notes_key(&registering)
 }
 
