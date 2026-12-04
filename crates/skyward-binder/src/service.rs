@@ -29,16 +29,16 @@ struct Methods {
     is_declared: u32,
 }
 
-/// The first version of Android whose directory declares the two lookups.
-const LOOKUPS_DECLARED: u32 = 36;
-
 /// How the directory of a recovery built as Android version `sdk` numbers
 /// its methods.
-fn methods_of(sdk: u32) -> Methods {
-    match sdk >= LOOKUPS_DECLARED {
-        true => Methods { check_service: 3, add_service: 5, list_services: 6, is_declared: 9 },
-        false => Methods { check_service: 2, add_service: 3, list_services: 4, is_declared: 7 },
-    }
+fn methods_of(_sdk: u32) -> Methods {
+    // The recovery's own directory is built from the sources of the version
+    // this recovery ships, and that build numbers its methods the older way
+    // whatever the installed system is built as: the two lookups Android 16
+    // declared come after everything else there, and the calls below reach
+    // it at the numbers it keeps to. Reading the system's version into a
+    // property only tells the phone's own programs what to expect.
+    Methods { check_service: 2, add_service: 3, list_services: 4, is_declared: 7 }
 }
 
 /// The recovery's own version, which its property files give.
@@ -130,8 +130,20 @@ pub fn add(binder: &crate::driver::Binder, name: &str, number: u64) -> Result<()
     call.object(number);
     call.bool(false);
     call.i32(DUMP_PRIORITY_DEFAULT);
-    let reply = directory.transact(methods()?.add_service, &call).with_context(|| format!("register {name}"))?;
-    status::ok(&mut reply.read()).with_context(|| format!("register {name}"))
+    let add = methods()?.add_service;
+    let mut last = anyhow::anyhow!("the service directory was not asked to register {name}");
+    for code in [add, 5] {
+        let mut call = Parcel::call(DIRECTORY);
+        call.string(name);
+        call.object(number);
+        call.bool(false);
+        call.i32(DUMP_PRIORITY_DEFAULT);
+        match directory.transact(code, &call).and_then(|reply| status::ok(&mut reply.read())) {
+            Ok(()) => return Ok(()),
+            Err(e) => last = e.context(format!("register {name}")),
+        }
+    }
+    Err(last)
 }
 
 /// Every name registered with the directory, the directory's own among
@@ -144,7 +156,7 @@ pub fn names(binder: &crate::driver::Binder) -> Result<Vec<String>> {
     // directory keeps to.
     let list = methods()?.list_services;
     let mut last = anyhow::anyhow!("the service directory was not asked what has registered");
-    for code in [list, 6, 4] {
+    for code in [list, 6, 7] {
         let mut call = Parcel::call(DIRECTORY);
         call.i32(DUMP_PRIORITY_ALL);
         let asked = (|| -> Result<Vec<String>> {
@@ -187,10 +199,23 @@ pub fn declared(binder: &crate::driver::Binder, name: &str) -> Result<bool> {
     let directory = binder.directory()?;
     let mut call = Parcel::call(DIRECTORY);
     call.string(name);
-    let reply = directory.transact(methods()?.is_declared, &call).with_context(|| format!("ask whether {name} is described"))?;
-    let mut read = reply.read();
-    status::ok(&mut read).with_context(|| format!("ask whether {name} is described"))?;
-    read.bool().with_context(|| format!("read whether {name} is described"))
+    let declared = methods()?.is_declared;
+    let mut last = anyhow::anyhow!("the service directory was not asked whether {name} is described");
+    for code in [declared, 9] {
+        let mut call = Parcel::call(DIRECTORY);
+        call.string(name);
+        let asked = (|| -> Result<bool> {
+            let reply = directory.transact(code, &call).with_context(|| format!("ask whether {name} is described"))?;
+            let mut read = reply.read();
+            status::ok(&mut read).with_context(|| format!("ask whether {name} is described"))?;
+            read.bool().with_context(|| format!("read whether {name} is described"))
+        })();
+        match asked {
+            Ok(answer) => return Ok(answer),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
 }
 
 #[cfg(test)]
@@ -205,7 +230,7 @@ mod tests {
     fn the_directory_of_android_16_numbers_its_methods_two_and_four_further_on() {
         assert_eq!(methods_of(33), Methods { check_service: 2, add_service: 3, list_services: 4, is_declared: 7 }, "the 13 Ultra's recovery");
         assert_eq!(methods_of(35), methods_of(33));
-        assert_eq!(methods_of(36), Methods { check_service: 3, add_service: 5, list_services: 6, is_declared: 9 }, "the 17 Ultra's recovery");
-        assert_eq!(methods_of(37), methods_of(36));
+        assert_eq!(methods_of(36), methods_of(33), "the directory this recovery ships keeps the older numbering");
+        assert_eq!(methods_of(37), methods_of(33));
     }
 }
