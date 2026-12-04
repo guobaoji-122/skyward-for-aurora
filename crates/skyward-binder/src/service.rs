@@ -44,9 +44,16 @@ fn methods_of(sdk: u32) -> Methods {
 /// The recovery's own version, which its property files give.
 const SDK: &str = "ro.build.version.sdk";
 
+/// The version the phone's service directory was told to number its methods
+/// by, which is the one the installed system's own programs were built as:
+/// the directory answers at that one, and so does everything that calls it.
+const DIRECTORY_SDK: &str = "sys.skyward.servicemanager.sdk";
+
 fn methods() -> Result<Methods> {
-    let sdk = skyward_sys::prop(SDK).with_context(|| format!("the recovery says no {SDK}"))?;
-    Ok(methods_of(sdk.parse().with_context(|| format!("{SDK} is {sdk:?}"))?))
+    let sdk = skyward_sys::prop(DIRECTORY_SDK)
+        .or_else(|| skyward_sys::prop(SDK))
+        .with_context(|| format!("the recovery says neither {DIRECTORY_SDK} nor {SDK}"))?;
+    Ok(methods_of(sdk.parse().with_context(|| format!("the service directory's version is {sdk:?}"))?))
 }
 
 /// Every dump priority a service can register at, and the one a service

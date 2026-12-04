@@ -41,6 +41,36 @@ const PHONE_DESCRIPTION: &str = "phone.xml";
 const DIRECTORY_SERVICE: &str = "servicemanager";
 const DIRECTORY_PROGRAM: &str = "/system/bin/servicemanager";
 
+/// Where the installed system keeps the properties its own programs were
+/// built with, and the one that says which version of Android that is.
+const INSTALLED_PROPERTIES: &str = "/mnt/system/system/build.prop";
+const INSTALLED_SDK: &str = "ro.build.version.sdk";
+
+/// What the phone's service directory numbers its methods by. It is the
+/// version the recovery was built as unless it is told, and the phone's own
+/// programs call the directory as the version they were built as does.
+const DIRECTORY_SDK: &str = "sys.skyward.servicemanager.sdk";
+
+/// Tell the phone's service directory which version of Android the
+/// installed system's own programs were built as, so that it numbers its
+/// methods as they call them. A recovery built as an older version answers
+/// at other numbers, and every service of the phone's that registers is
+/// then turned away: the key service among them, which no key is got
+/// without. Read from the installed system while it is mounted; the
+/// directory, which starts again once the descriptions are in place, reads
+/// the property then.
+pub fn publish_installed_sdk() -> Result<()> {
+    let text = fs::read_to_string(INSTALLED_PROPERTIES).with_context(|| format!("read {INSTALLED_PROPERTIES}"))?;
+    let sdk = text
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix(INSTALLED_SDK))
+        .filter_map(|rest| rest.strip_prefix('='))
+        .map(str::trim)
+        .find(|sdk| !sdk.is_empty())
+        .with_context(|| format!("the installed system says no {INSTALLED_SDK}"))?;
+    skyward_sys::set_prop(DIRECTORY_SDK, sdk).with_context(|| format!("tell the service directory it numbers its methods as Android {sdk}"))
+}
+
 /// Where init says which process each of its services runs as, one
 /// property per service, the service's name following this.
 const SERVICE_PIDS: &str = "init.svc_debug_pid.";

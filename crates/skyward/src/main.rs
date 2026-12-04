@@ -812,6 +812,12 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     // Android's, and ends where the directory turns one of them away. So
     // the directory is told of all the phone describes, as the phone's
     // own is.
+    // The phone's own programs call the service directory as the version
+    // of Android they were built as numbers it, and the recovery's is
+    // older: told before the directory starts again with the descriptions.
+    if let Err(e) = secure::publish_installed_sdk() {
+        skyward_sys::kmsg(&format!("the service directory keeps numbering its methods as the recovery's own: {e:#}"))?;
+    }
     let mut told = registering.clone();
     told.extend(described.into_iter().filter(|name| !registering.contains(name)));
     if !told.is_empty() || !files.is_empty() || !texts.is_empty() {

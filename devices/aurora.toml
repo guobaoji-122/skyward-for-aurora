@@ -219,6 +219,12 @@ optional = true
 # the settings from the vendor partition, the address from where the
 # vendor's link points in persist. wpa_supplicant runs on the recovery's
 # own libraries before the vendor partition's, as on the 17 Ultra.
+[partitions]
+# The secure world's own programs keep what they sign their answers with in
+# persist, and the key service waits on the secure world from the moment it
+# starts: the partition is mounted before any of them.
+mounted = ["persist"]
+
 [wlan]
 modules = ["rfkill", "qca_cld3_kiwi_v2"]
 writes = [{ path = "/sys/kernel/cnss/fs_ready", value = "1" }]

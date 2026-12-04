@@ -79,6 +79,17 @@ const LISTENERS: &str = "qseecomd";
 const LISTENERS_READY: &str = "vendor.sys.listeners.registered";
 const OPENERS: [&str; 2] = ["ssgtzd", "hlosminkdaemon"];
 
+/// The service Qualcomm's own program registers to take the secure world's
+/// answers back: the key service's calls into the secure world wait on it,
+/// so it is started before the key service and the recovery waits for it.
+const CALLBACK: &str = "vendor.qti.hardware.qseecom.IQSEECom/default";
+
+/// The installed system's own C++ runtime, which the programs Qualcomm
+/// keeps on the vendor partition are built against: the recovery carries an
+/// older copy, and one of those programs loaded against it stops at a
+/// symbol its own libraries ask for.
+const INSTALLED_RUNTIME: &str = "/mnt/system/system/lib64/libc++.so";
+
 /// The directory for hardware services of the older kind, by the name init
 /// knows it under, and the property it sets once it takes calls.
 const HARDWARE_DIRECTORY: &str = "hwservicemanager";
@@ -177,6 +188,19 @@ pub fn steps(phone: &Phone) -> Result<Vec<Step>> {
         if let Some(program) = named(phone, opener)? {
             start(&mut out, started(phone, program, Ready::Nothing, Vec::new()));
         }
+    }
+
+    // The secure world's answers come back through a service of Qualcomm's
+    // that the phone starts beside the listeners; without it the key
+    // service waits on every call into the secure world, and nothing that
+    // needs the phone's keys gets them.
+    if described(phone, Kind::Aidl, CALLBACK).is_some() {
+        let program = behind(phone, "the secure world's answers", CALLBACK, |file| file.contains("qseecom"))?;
+        let mut host = started(phone, program, Ready::Service(CALLBACK.into()), Vec::new());
+        if Path::new(INSTALLED_RUNTIME).is_file() && !host.environment.iter().any(|(n, _)| n == "LD_PRELOAD") {
+            host.environment.push(("LD_PRELOAD".to_string(), INSTALLED_RUNTIME.to_string()));
+        }
+        start(&mut out, host);
     }
 
     ensure!(described(phone, Kind::Aidl, KEYS).is_some(), "the phone describes no {KEYS}");
