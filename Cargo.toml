@@ -33,8 +33,9 @@ members = [
 [workspace.package]
 # Upstream's version, with this fork's additions on top: the bootloader
 # message page, the log kept where it outlasts a restart, the backup of the
-# bootloader chain, a queue of packages, and a keyboard that is felt.
-version = "0.5.1"
+# bootloader chain, a queue of packages, and a keyboard that is felt. The
+# suffix marks the aurora build.
+version = "0.5.1-aurora"
 edition = "2024"
 license = "GPL-3.0-or-later"
 
