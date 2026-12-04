@@ -68,7 +68,14 @@ pub fn publish_installed_sdk() -> Result<()> {
         .map(str::trim)
         .find(|sdk| !sdk.is_empty())
         .with_context(|| format!("the installed system says no {INSTALLED_SDK}"))?;
-    skyward_sys::set_prop(DIRECTORY_SDK, sdk).with_context(|| format!("tell the service directory it numbers its methods as Android {sdk}"))
+    skyward_sys::set_prop(DIRECTORY_SDK, sdk).with_context(|| format!("tell the service directory it numbers its methods as Android {sdk}"))?;
+    // The directory read its own version when init started it, long before
+    // the installed system was mounted: it answers at the recovery's
+    // numbering until it starts again, and everything that calls it until
+    // then is turned away.
+    let was = crate::services::running(DIRECTORY_PROGRAM);
+    skyward_sys::set_prop("ctl.restart", DIRECTORY_SERVICE).context("have the service directory start again on the installed system's numbering")?;
+    answering_again(was)
 }
 
 /// Where init says which process each of its services runs as, one
@@ -455,7 +462,16 @@ pub fn publish_descriptions(wanted: &[String], files: &[String], texts: &[String
         // of what had registered with it, and nothing registers again by
         // itself, so init starts each of those services again, as the
         // installed system's init does whenever its directory restarts.
-        let registered = registered()?;
+        let registered = match registered() {
+            Ok(registered) => registered,
+            Err(e) => {
+                // A directory that answers at another numbering than this
+                // recovery calls it by is one nothing can be listed from;
+                // the services started next register with it all the same.
+                skyward_sys::kmsg(&format!("what had registered with the service directory was not read: {e:#}"))?;
+                Vec::new()
+            }
+        };
         let was = crate::services::running(DIRECTORY_PROGRAM);
         skyward_sys::set_prop("ctl.restart", DIRECTORY_SERVICE).context("have the service directory start again")?;
         answering_again(was)?;
