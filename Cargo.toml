@@ -35,7 +35,7 @@ members = [
 # message page, the log kept where it outlasts a restart, the backup of the
 # bootloader chain, a queue of packages, and a keyboard that is felt. The
 # suffix marks the aurora build.
-version = "0.5.1-aurora"
+version = "0.5.1-aurora.1"
 edition = "2024"
 license = "GPL-3.0-or-later"
 

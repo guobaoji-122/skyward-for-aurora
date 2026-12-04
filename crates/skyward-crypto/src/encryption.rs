@@ -128,7 +128,11 @@ mod tests {
     fn a_cipher_or_a_key_the_phone_does_not_name_is_an_error() {
         assert!(Encryption::of(&entry("metadata_encryption=rot13")).is_err());
         assert!(whole(&[entry("quota"), entry("metadata_encryption=rot13")]).is_err());
-        assert!(key_dir(&entry("quota")).is_err());
+    }
+
+    #[test]
+    fn a_table_that_names_no_key_directory_uses_the_one_every_build_writes() {
+        assert_eq!(key_dir(&entry("quota")).unwrap(), Path::new("/metadata/vold/metadata_encryption/key"));
     }
 
     /// What a phone's table says of its data partition, as the phone's
