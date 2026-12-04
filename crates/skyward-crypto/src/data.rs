@@ -158,11 +158,11 @@ fn reach(keys: Option<&KeyMint>) -> Result<Reached> {
     if skyward_block::probe::filesystem(Path::new(&device))?.is_some() {
         return Ok(Reached { device: PathBuf::from(device), mapped: false });
     }
-    let encryption = Encryption::of(entry)?.context("the phone says its data partition is not encrypted whole")?;
+    let (said_in, whole) = encryption::whole(&entries)?.context("the phone says its data partition is not encrypted whole")?;
     let service = key_service(keys)?;
-    let key = storage_key(service, entry, &encryption)?;
+    let key = storage_key(service, said_in, &whole)?;
     let sectors = skyward_block::size_bytes(&device)? / 512;
-    let mapped = dm::create(MAPPED, &[target(&device, sectors, &key, &encryption)], false)?;
+    let mapped = dm::create(MAPPED, &[target(&device, sectors, &key, &whole)], false)?;
     Ok(Reached { device: mapped, mapped: true })
 }
 
