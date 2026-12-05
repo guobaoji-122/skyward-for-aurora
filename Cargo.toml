@@ -28,6 +28,7 @@ members = [
     "crates/skyward-bootimg",
     "crates/skyward-system-init",
     "crates/skyward-systems",
+    "crates/skyward-probe",
 ]
 
 [workspace.package]
