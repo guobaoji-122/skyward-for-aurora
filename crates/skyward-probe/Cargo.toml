@@ -10,4 +10,3 @@ workspace = true
 [dependencies]
 anyhow = { workspace = true }
 skyward-binder = { path = "../skyward-binder" }
-skyward-crypto = { path = "../skyward-crypto" }
