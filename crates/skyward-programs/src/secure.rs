@@ -10,10 +10,9 @@ use anyhow::{bail, ensure, Context, Result};
 use skyward_config::Service;
 use std::path::Path;
 
-/// The key service, and the packages whose services it serves besides: it
-/// is one program behind them all.
+/// The key service, which one program serves behind the clock's and the
+/// shared secrets' names beside it.
 const KEYS: &str = "android.hardware.security.keymint.IKeyMintDevice/default";
-const KEY_PACKAGES: [&str; 3] = ["android.hardware.security.keymint", "android.hardware.security.secureclock", "android.hardware.security.sharedsecret"];
 
 /// The credential service and the boot control, each by its package and
 /// its interface; a phone has either as a service of the newer kind or of
@@ -79,16 +78,55 @@ const LISTENERS: &str = "qseecomd";
 const LISTENERS_READY: &str = "vendor.sys.listeners.registered";
 const OPENERS: [&str; 2] = ["ssgtzd", "hlosminkdaemon"];
 
-/// The service Qualcomm's own program registers to take the secure world's
-/// answers back: the key service's calls into the secure world wait on it,
-/// so it is started before the key service and the recovery waits for it.
-const CALLBACK: &str = "vendor.qti.hardware.qseecom.IQSEECom/default";
 
-/// The installed system's own C++ runtime, which the programs Qualcomm
-/// keeps on the vendor partition are built against: the recovery carries an
-/// older copy, and one of those programs loaded against it stops at a
-/// symbol its own libraries ask for.
-const INSTALLED_RUNTIME: &str = "/mnt/system/system/lib64/libc++.so";
+/// The libraries the key services ask for that the recovery carries too
+/// old a copy of, by where the installed system keeps them and the name
+/// each is given in [`KEY_WRAPPER`]'s folder.
+const KEY_WRAPPER_LIBRARIES: [(&str, &str); 8] = [
+    ("/mnt/system/system/lib64/libhardware.so", "libhardware.so"),
+    ("/mnt/system/system/lib64/libvndksupport.so", "libvndksupport.so"),
+    ("/mnt/system/system/lib64/libdmabufheap.so", "libdmabufheap.so"),
+    ("/mnt/system/system/lib64/libc++.so", "libc++.so"),
+    ("/mnt/system/system/lib64/libnetutils.so", "libnetutils.so"),
+    ("/mnt/system/system/lib64/libc++_shared.so", "libc++_shared.so"),
+    ("/mnt/system/system/lib64/bootstrap/libdl_android.so", "libdl_android.so"),
+    ("/vendor/lib64/hw/libEseUtils.so", "libEseUtils.so"),
+];
+
+/// Stage [`KEY_WRAPPER`] and the libraries it points the key services at.
+/// The configuration's own staging program writes the same, but it starts
+/// after the keys' programs are asked for, too late for them; the recovery
+/// writes its own copy here first, and overwrites none it has already.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn stage_key_wrapper() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let kmlibs = Path::new("/kmlibs");
+    std::fs::create_dir_all(kmlibs).context("make /kmlibs")?;
+    for (from, name) in KEY_WRAPPER_LIBRARIES {
+        let to = kmlibs.join(name);
+        if to.exists() {
+            continue;
+        }
+        if let Err(e) = std::fs::copy(from, &to) {
+            let _ = eprintln!("{from} is not copied to {}: {e}", to.display());
+        } else {
+            let _ = std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o644));
+        }
+    }
+    std::fs::write(kmlibs.join("ld.config.txt"), "[recovery]\nnamespace.default.isolated = false\n")
+        .context("write /kmlibs/ld.config.txt")?;
+    std::fs::write(
+        kmlibs.join("km.sh"),
+        "#!/system/bin/sh\nexport LD_CONFIG_FILE=/kmlibs/ld.config.txt\nif [ -f /mnt/system/system/lib64/libc++.so ]; then export LD_PRELOAD=/mnt/system/system/lib64/libc++.so; fi\nexec \"$@\"\n",
+    )
+    .context("write /kmlibs/km.sh")?;
+    let _ = std::fs::set_permissions(kmlibs, std::fs::Permissions::from_mode(0o755));
+    std::fs::set_permissions(kmlibs.join("km.sh"), std::fs::Permissions::from_mode(0o755))
+        .context("make /kmlibs/km.sh executable")?;
+    Ok(())
+}
+
+
 
 /// The directory for hardware services of the older kind, by the name init
 /// knows it under, and the property it sets once it takes calls.
@@ -190,25 +228,19 @@ pub fn steps(phone: &Phone) -> Result<Vec<Step>> {
         }
     }
 
-    // The secure world's answers come back through a service of Qualcomm's
-    // that the phone starts beside the listeners; without it the key
-    // service waits on every call into the secure world, and nothing that
-    // needs the phone's keys gets them.
-    if described(phone, Kind::Aidl, CALLBACK).is_some() {
-        let program = behind(phone, "the secure world's answers", CALLBACK, |file| file.contains("qseecom"))?;
-        let mut host = started(phone, program, Ready::Service(CALLBACK.into()), Vec::new());
-        if Path::new(INSTALLED_RUNTIME).is_file() && !host.environment.iter().any(|(n, _)| n == "LD_PRELOAD") {
-            host.environment.push(("LD_PRELOAD".to_string(), INSTALLED_RUNTIME.to_string()));
-        }
-        start(&mut out, host);
-    }
+    // The secure world's answers come back through a service of
+    // Qualcomm's that the phone starts beside the listeners, which
+    // registers of itself only on some builds of the hardware; where it
+    // never registers, waiting for it holds up the keys' programs for
+    // nothing, so the recovery starts none of it here.
 
+    // The key service and the credential service are not started here:
+    // on this phone's build, they register only where they run under the
+    // wrapper the configuration starts them through, which is after
+    // these steps. The service they register is still waited for there.
     ensure!(described(phone, Kind::Aidl, KEYS).is_some(), "the phone describes no {KEYS}");
-    let keys = behind(phone, "the key service", KEYS, |file| file.contains("keymint") && !file.contains("strongbox"))?;
-    let with_keys = |d: &Described| d.instance == INSTANCE && KEY_PACKAGES.contains(&d.package.as_str());
-    start(&mut out, started(phone, keys, Ready::Service(KEYS.into()), besides(phone, keys, KEYS, with_keys)));
 
-    let (credentials, credentials_kind) = offered(phone, CREDENTIALS).context("the phone describes no credential service")?;
+    let (_, credentials_kind) = offered(phone, CREDENTIALS).context("the phone describes no credential service")?;
     let (boot, boot_kind) = offered(phone, BOOT).context("the phone describes no boot control")?;
     if credentials_kind == Kind::Hidl || boot_kind == Kind::Hidl {
         let directory = phone
@@ -223,9 +255,6 @@ pub fn steps(phone: &Phone) -> Result<Vec<Step>> {
         Kind::Hidl => Ready::HardwareService(name),
     };
     let alone = |_: &Described| false;
-    let program = behind(phone, "the credential service", &credentials, |file| file.contains("gatekeeper"))?;
-    let registers = besides(phone, program, &credentials, alone);
-    start(&mut out, started(phone, program, ready(credentials, credentials_kind), registers));
 
     if described(phone, Kind::Aidl, WEAVER).is_some() {
         out.extend(weaver(phone)?);

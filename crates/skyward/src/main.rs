@@ -716,14 +716,31 @@ fn load_modules(cfg: &DeviceConfig, names: &[String]) -> Result<Vec<PathBuf>> {
 /// phone's bring-up asks; the computer has no partitions to wait for.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 fn wait_for_partition_nodes(slot: skyward_vab::Slot) {
-    let expected = Path::new("/dev/block/by-name").join(format!("vendor{}", slot.suffix()));
+    let wanted = format!("vendor{}", slot.suffix());
+    let by_name = Path::new("/dev/block/by-name").join(&wanted);
+    let expected = format!("PARTNAME={wanted}");
     let began = std::time::Instant::now();
-    while !expected.exists() && began.elapsed() < std::time::Duration::from_secs(10) {
+    let mut ready = by_name.exists();
+    // In a recovery, the names' links under /dev/block/by-name take the
+    // kernel's own coldboot pass to be made, and are not made at all on
+    // some; the names themselves the kernel knows as soon as it has the
+    // devices, and says in each one's uevent file. Where the links are
+    // not there, ask the kernel instead of waiting the wait out.
+    while !ready && began.elapsed() < std::time::Duration::from_secs(10) {
+        if let Ok(devices) = std::fs::read_dir("/sys/dev/block") {
+            ready = devices.flatten().any(|device| {
+                std::fs::read_to_string(device.path().join("uevent"))
+                    .is_ok_and(|uevent| uevent.lines().any(|line| line == expected))
+            });
+        }
+        if ready {
+            break;
+        }
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
     let _ = skyward_sys::kmsg(&format!(
         "the partition names {} after {} ms",
-        if expected.exists() { "are ready" } else { "did not appear" },
+        if ready { "are ready" } else { "did not appear" },
         began.elapsed().as_millis()
     ));
 }
@@ -733,9 +750,9 @@ fn wait_for_partition_nodes(slot: skyward_vab::Slot) {
 /// be made out, the phone's devices are up before that is said.
 #[cfg(target_os = "android")]
 fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Found>) -> Result<()> {
-    wait_for_partition_nodes(slot);
     let nodes = skyward_sys::ueventd::apply()?;
     skyward_sys::kmsg(&format!("{nodes} device nodes given the owner their phone describes"))?;
+    wait_for_partition_nodes(slot);
     let props = skyward_info::installed_props(slot)?;
     adopt_installed_version(&props)?;
     // Without logd the phone's own programs still run, and only what they
@@ -818,7 +835,16 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     }
     registering.extend(cfg.wlan.iter().map(|w| w.service.clone()));
     let files: Vec<String> = services.iter().filter_map(|s| s.description.clone()).collect();
-    let texts: Vec<String> = services.iter().filter_map(|s| s.description_text.clone()).collect();
+    let mut texts: Vec<String> = services.iter().filter_map(|s| s.description_text.clone()).collect();
+    // The phone describes Android's secure element service in a file of
+    // its own whose shape the descriptions' reader does not match, so the
+    // directory would turn the service away unheard. What the service is,
+    // the recovery says itself, as it does of the weaver's.
+    if found.as_deref().is_ok_and(keys::serves_elements) {
+        texts.push(
+            r#"<manifest version="1.0" type="device"><hal format="aidl"><name>android.se.omapi</name><version>1</version><fqname>ISecureElementService/default</fqname></hal></manifest>"#.to_string(),
+        );
+    }
     // A program may register more than the recovery waits for, as the
     // WLAN's supplicant registers its maker's own service beside
     // Android's, and ends where the directory turns one of them away. So
@@ -849,6 +875,22 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     // a step written for another build of the hardware -- a radio, a modem,
     // a sound processor -- may end badly on this one, and the data
     // partition still has to open. What the devices do is reported after.
+    // The secure world's keeper keeps its own sockets in /dev/socket,
+    // which the phone's init makes writable to the system it starts the
+    // keeper as; a recovery makes it root's alone, and the keeper, which
+    // runs as the system, ends before it is of use where it cannot make
+    // its own there. Give the folder what the phone's init gives it
+    // before the keys' programs are started.
+    use std::os::unix::fs::PermissionsExt;
+    if let Err(e) = std::fs::set_permissions("/dev/socket", std::fs::Permissions::from_mode(0o777)) {
+        skyward_sys::kmsg(&format!("/dev/socket is not made writable: {e}"))?;
+    }
+    // The keys' programs run under the wrapper stage_key_wrapper writes,
+    // which points the linker at the installed system's own C++ runtime;
+    // the configuration's own staging program starts only after them.
+    if let Err(e) = secure::stage_key_wrapper() {
+        skyward_sys::kmsg(&format!("the keys' wrapper is not staged: {e:#}"))?;
+    }
     let keys_started = match &found {
         Ok(steps) => {
             for line in keys::describe(steps) {
@@ -969,6 +1011,15 @@ fn mount_firmware(partition: &str) -> Result<()> {
     let at = skyward_block::fstab::mount(partition)?;
     std::fs::create_dir_all(shown).with_context(|| format!("make {}", shown.display()))?;
     skyward_block::mount::bind(&at, shown)?;
+    // The phone's own secure services read their firmware images from
+    // /vendor/firmware_mnt, where its init mounts the same partition;
+    // shown nowhere there, the secure world's keeper ends looking for
+    // its own among them.
+    let shown_too = Path::new("/vendor/firmware_mnt");
+    if at != shown_too && !skyward_block::mount::is_mount_point(shown_too)? {
+        std::fs::create_dir_all(shown_too).with_context(|| format!("make {}", shown_too.display()))?;
+        skyward_block::mount::bind(&at, shown_too)?;
+    }
     skyward_sys::kmsg(&format!("{partition} is mounted on {}, shown at {}", at.display(), shown.display()))
 }
 

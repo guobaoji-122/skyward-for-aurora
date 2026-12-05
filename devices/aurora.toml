@@ -22,6 +22,14 @@ sources = ["vendor_boot", "vendor_dlkm", "vendor", "system_dlkm"]
 # layer, the one touch driver the phone's own modules.load lists.
 load = ["synaptics_tcm2", "nxp-nci"]
 
+# The firmware images of the phone's own processors: the secure world's
+# keeper reads which build of them to open from the modem partition's
+# image folder, which a recovery mounts nowhere of itself, and ends
+# looking for its own there. Mounted where the phone's own table mounts
+# it, and shown where the recovery's ueventd looks for the rest.
+[firmware]
+partition = "modem"
+
 # As on the 17 Ultra, no init script of the phone's starts touch_report:
 # the touch feature service turns the controller's raw frames into
 # touches with /odm/lib64/libtouchreport.so, and a recovery runs none of
@@ -51,27 +59,6 @@ oneshot = true
 optional = true
 user = "root"
 groups = ["root"]
-
-# The secure world reaches back into Android through the listeners this
-# daemon registers; the key service waits for them before it can use a key.
-[[service]]
-path = "/kmlibs/km.sh"
-args = ["/vendor/bin/qseecomd"]
-libraries = ["/system/lib64", "/kmlibs", "/vendor/lib64", "/vendor/lib64/hw", "/odm/lib64", "/mnt/system/system/lib64", "/mnt/system/system/lib64/bootstrap"]
-sockets = ["notify-topology"]
-ready_property = "vendor.sys.listeners.registered"
-user = "root"
-groups = ["root", "drmrpc"]
-
-# The secure service gateway: the TEE calls back into the server it
-# registers for system services.
-[[service]]
-path = "/vendor/bin/ssgtzd"
-libraries = ["/system/lib64", "/kmlibs", "/vendor/lib64", "/vendor/lib64/hw", "/odm/lib64", "/mnt/system/system/lib64", "/mnt/system/system/lib64/bootstrap"]
-sockets = ["ssgtzd", "ssgtzd_opener"]
-user = "root"
-groups = ["root", "system", "drmrpc"]
-capabilities = ["WAKE_ALARM", "BLOCK_SUSPEND"]
 
 # The key service: the only thing that can use keys the phone wrapped in
 # hardware. All four names it registers have to be described, or the
