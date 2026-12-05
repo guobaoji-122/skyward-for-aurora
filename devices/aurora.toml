@@ -56,7 +56,7 @@ groups = ["root"]
 # daemon registers; the key service waits for them before it can use a key.
 [[service]]
 path = "/vendor/bin/qseecomd"
-libraries = ["/vendor/lib64", "/vendor/lib64/hw", "/system/lib64", "/odm/lib64"]
+libraries = ["/system/lib64", "/kmlibs", "/vendor/lib64", "/vendor/lib64/hw", "/odm/lib64", "/mnt/system/system/lib64", "/mnt/system/system/lib64/bootstrap"]
 sockets = ["notify-topology"]
 ready_property = "vendor.sys.listeners.registered"
 user = "root"
@@ -66,7 +66,7 @@ groups = ["root", "drmrpc"]
 # registers for system services.
 [[service]]
 path = "/vendor/bin/ssgtzd"
-libraries = ["/kmlibs", "/vendor/lib64", "/vendor/lib64/hw", "/system/lib64", "/odm/lib64"]
+libraries = ["/system/lib64", "/kmlibs", "/vendor/lib64", "/vendor/lib64/hw", "/odm/lib64", "/mnt/system/system/lib64", "/mnt/system/system/lib64/bootstrap"]
 sockets = ["ssgtzd", "ssgtzd_opener"]
 user = "root"
 groups = ["root", "system", "drmrpc"]
@@ -78,7 +78,7 @@ capabilities = ["WAKE_ALARM", "BLOCK_SUSPEND"]
 [[service]]
 path = "/kmlibs/km.sh"
 args = ["/vendor/bin/hw/android.hardware.security.keymint-service-qti"]
-libraries = ["/kmlibs", "/vendor/lib64", "/vendor/lib64/hw", "/system/lib64", "/odm/lib64"]
+libraries = ["/system/lib64", "/kmlibs", "/vendor/lib64", "/vendor/lib64/hw", "/odm/lib64", "/mnt/system/system/lib64", "/mnt/system/system/lib64/bootstrap"]
 registers = [
     "android.hardware.security.keymint.IKeyMintDevice/default",
     "android.hardware.security.keymint.IRemotelyProvisionedComponent/default",
@@ -93,7 +93,7 @@ groups = ["root", "drmrpc"]
 [[service]]
 path = "/kmlibs/km.sh"
 args = ["/vendor/bin/hw/android.hardware.gatekeeper-service-qti"]
-libraries = ["/kmlibs", "/vendor/lib64", "/vendor/lib64/hw", "/system/lib64", "/odm/lib64"]
+libraries = ["/system/lib64", "/kmlibs", "/vendor/lib64", "/vendor/lib64/hw", "/odm/lib64", "/mnt/system/system/lib64", "/mnt/system/system/lib64/bootstrap"]
 ready_service = "android.hardware.gatekeeper.IGatekeeper/default"
 description = "/vendor/etc/vintf/manifest_pineapple.xml"
 user = "root"
@@ -110,7 +110,7 @@ alternates = [
     "/vendor/bin/hw/android.hardware.weaver-service-nxp",
     "/odm/bin/hw/android.hardware.weaver-service.nxp",
 ]
-libraries = ["/kmlibs", "/vendor/lib64", "/vendor/lib64/hw", "/system/lib64", "/odm/lib64"]
+libraries = ["/system/lib64", "/kmlibs", "/vendor/lib64", "/vendor/lib64/hw", "/odm/lib64", "/mnt/system/system/lib64", "/mnt/system/system/lib64/bootstrap"]
 ready_service = "android.hardware.weaver.IWeaver/default"
 description_text = '<manifest version="1.0" type="device"><hal format="aidl"><name>android.hardware.weaver</name><version>2</version><fqname>IWeaver/default</fqname></hal></manifest>'
 user = "root"
