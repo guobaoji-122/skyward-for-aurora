@@ -757,8 +757,18 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
         let at = skyward_block::fstab::mount(name)?;
         skyward_sys::kmsg(&format!("{name} is mounted on {}", at.display()))?;
     }
-    for path in load_modules(cfg, &cfg.modules.load)? {
-        skyward_sys::kmsg(&format!("loaded {}", path.display()))?;
+    // Each one on its own: a driver that will not load takes the recovery
+    // nowhere near as far as the ones after it, and the programs that need
+    // it say so when they are asked.
+    for name in &cfg.modules.load {
+        match load_modules(cfg, std::slice::from_ref(name)) {
+            Ok(paths) => {
+                for path in paths {
+                    skyward_sys::kmsg(&format!("loaded {}", path.display()))?;
+                }
+            }
+            Err(e) => skyward_sys::kmsg(&format!("{e:#}; the recovery goes on"))?,
+        }
     }
     // The CPUs as the phone's own system runs them: the governors its boot
     // scripts set, and idle cores allowed to power down. The recovery works

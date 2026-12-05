@@ -98,7 +98,7 @@ pub fn serves_elements(steps: &[Step]) -> bool {
 /// How long a driver may take to have its node made once its module is
 /// loaded: it makes its device as it takes its chip up, and ueventd makes
 /// the node once the kernel has told it of the device.
-const NODE_MADE: Duration = Duration::from_secs(5);
+const NODE_MADE: Duration = Duration::from_secs(20);
 
 /// Load the module of `driver` from the first of the `modules` folders
 /// that has it, wait for the node it makes, and give the node the owner
@@ -123,11 +123,30 @@ fn drive(driver: &Driver, modules: &[PathBuf]) -> Result<()> {
 pub fn start(steps: &[Step], modules: &[PathBuf]) -> Result<()> {
     for step in steps {
         match step {
-            Step::Start(program) => crate::services::start(std::slice::from_ref(&program.service), None)?,
-            Step::Drive(driver) => drive(driver, modules)?,
+            // A program that does not register in time leaves its own
+            // service unregistered -- the UI says so when it is the weaver --
+            // and does not take the steps after it with it.
+            Step::Start(program) => {
+                if let Err(e) = crate::services::start(std::slice::from_ref(&program.service), None) {
+                    skyward_sys::kmsg(&format!("{e:#}; the steps after it go on"))?;
+                }
+            }
+            // A driver that does not come up takes its own node with it and
+            // nothing after it: the services that open the node say it is
+            // missing when they are asked, and the rest of the keys -- the
+            // boot control among them -- still come up.
+            Step::Drive(driver) => {
+                if let Err(e) = drive(driver, modules) {
+                    skyward_sys::kmsg(&format!("{e:#}; the steps after it go on"))?;
+                }
+            }
             Step::ServeElements => {
-                let readers = skyward_omapi::start()?;
-                skyward_sys::kmsg(&format!("{} is served, with a reader for each of {} secure elements: {}", skyward_omapi::SERVICE, readers.len(), readers.join(", ")))?;
+                match skyward_omapi::start() {
+                    Ok(readers) => {
+                        skyward_sys::kmsg(&format!("{} is served, with a reader for each of {} secure elements: {}", skyward_omapi::SERVICE, readers.len(), readers.join(", ")))?;
+                    }
+                    Err(e) => skyward_sys::kmsg(&format!("the secure element service is not served: {e:#}"))?,
+                }
             }
         }
     }
