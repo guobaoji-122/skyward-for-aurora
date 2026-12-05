@@ -1,47 +1,53 @@
-//! 问服务目录：你是哪个接口。libbinder 自己在接口检查之前就回答这一问。
+//! 把服务目录的每一号都用三种“抬头”各打一遍，看哪一次不是接口名被拒。
 
 use anyhow::{Context, Result};
-use skyward_binder::driver::Binder;
+use skyward_binder::driver::{Binder, Handle};
 use skyward_binder::parcel::Parcel;
 
-fn show(label: &str, bytes: &[u8]) {
-    print!("{label}: {} 字节:", bytes.len());
-    for x in bytes {
-        print!(" {x:02x}");
+const DIRECTORY: &str = "android.os.IServiceManager";
+
+fn opened(label: &str) -> Parcel {
+    match label {
+        "bare" => Parcel::call_bare(DIRECTORY),
+        "zero" => {
+            let mut p = Parcel::default();
+            p.i32(0);
+            p.i32(-1);
+            p.string(DIRECTORY);
+            p
+        }
+        _ => Parcel::call_like(DIRECTORY, false),
     }
-    println!();
 }
 
 fn main() -> Result<()> {
-    println!("== skyward-probe v6 ==");
+    println!("== skyward-probe v7 ==");
     let binder = Binder::open().context("打开 /dev/binder")?;
-    println!("binder: 打开成功");
     let directory = binder.directory()?;
 
-    match directory.transact(0x5f4e5446, &Parcel::default()) {
-        Ok(reply) => {
-            show("_NTF 原始答复", reply.bytes());
-            let mut read = reply.read();
-            match read.string() {
-                Ok(said) => println!("_NTF 说的是 {said:?}"),
-                Err(e) => println!("_NTF 读不出字符串（{e:#}）"),
-            }
+    for code in 1..=8u32 {
+        for label in ["bare", "zero", "min"] {
+            let call = opened(label);
+            let said = match directory.transact(code, &call) {
+                Ok(_) => "通了（没有报错）".to_string(),
+                Err(e) => format!("{e:#}"),
+            };
+            println!("{label} 方法号 {code}: {said}");
         }
-        Err(e) => println!("_NTF 失败（{e:#}）"),
     }
 
-    match directory.transact(0x5f504944, &Parcel::default()) {
-        Ok(reply) => {
-            show("_PID 原始答复", reply.bytes());
-            let mut read = reply.read();
-            match read.i32() {
-                Ok(pid) => println!("_PID 说的是 {pid}"),
-                Err(e) => println!("_PID 读不出（{e:#}）"),
-            }
-        }
-        Err(e) => println!("_PID 失败（{e:#}）"),
+    // 再把名字递进去，看有没有哪一号是“参数不对”而不是“接口名不对”。
+    for code in 1..=8u32 {
+        let mut call = opened("zero");
+        call.string("android.hardware.security.keymint.IKeyMintDevice/default");
+        let said = match directory.transact(code, &call) {
+            Ok(_) => "通了（要到了答复）".to_string(),
+            Err(e) => format!("{e:#}"),
+        };
+        println!("zero+名字 方法号 {code}: {said}");
     }
 
+    let _ = Handle::hold;
     println!("== 结束 ==");
     Ok(())
 }
