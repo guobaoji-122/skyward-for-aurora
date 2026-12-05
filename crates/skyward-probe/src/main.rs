@@ -60,21 +60,41 @@ fn main() -> Result<()> {
 
     if let Some(number) = found {
         let handle = Handle::hold(&binder, number).context("拿住钥匙服务")?;
-        let call = Parcel::call_like(KEYMINT, false);
-        match handle.transact(1, &call) {
+
+        match handle.transact(0x5f4e5446, &Parcel::default()) {
             Ok(reply) => {
                 let mut read = reply.read();
-                match status::ok(&mut read) {
-                    Ok(()) => {
-                        let version = read.i32().unwrap_or(-1);
-                        let level = read.i32().unwrap_or(-1);
-                        let name = read.string().unwrap_or_default();
-                        println!("getHardwareInfo: version={version} level={level} name={name:?}");
-                    }
-                    Err(e) => println!("getHardwareInfo: 被拒（{e:#}）"),
-                }
+                println!("keymint _NTF: {:?}", read.string().unwrap_or_default());
             }
-            Err(e) => println!("getHardwareInfo: 发送失败（{e:#}）"),
+            Err(e) => println!("keymint _NTF: 失败（{e:#}）"),
+        }
+
+        match handle.transact(0x5f504944, &Parcel::default()) {
+            Ok(reply) => {
+                let mut read = reply.read();
+                println!("keymint _PID: {:?}", read.i32().unwrap_or(-1));
+            }
+            Err(e) => println!("keymint _PID: 失败（{e:#}）"),
+        }
+
+        for marked in [false, true] {
+            let label = if marked { "RECO" } else { "SYST" };
+            let call = Parcel::call_like(KEYMINT, marked);
+            match handle.transact(1, &call) {
+                Ok(reply) => {
+                    let mut read = reply.read();
+                    match status::ok(&mut read) {
+                        Ok(()) => {
+                            let version = read.i32().unwrap_or(-1);
+                            let level = read.i32().unwrap_or(-1);
+                            let name = read.string().unwrap_or_default();
+                            println!("getHardwareInfo {label}: version={version} level={level} name={name:?}");
+                        }
+                        Err(e) => println!("getHardwareInfo {label}: 被拒（{e:#}）"),
+                    }
+                }
+                Err(e) => println!("getHardwareInfo {label}: 发送失败（{e:#}）"),
+            }
         }
 
         match std::fs::read(KEY) {
