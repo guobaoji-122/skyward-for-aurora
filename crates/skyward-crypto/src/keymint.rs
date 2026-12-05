@@ -3,6 +3,26 @@ use anyhow::{bail, Context, Result};
 use skyward_binder::driver::{Binder, Handle};
 use skyward_binder::parcel::Parcel;
 use skyward_binder::{service, status};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Whether the key service reads the recovery's mark or the phone's own
+/// header. The vendor partition's copy of libbinder turns a marked call
+/// away before reading it, and the first refusal is what says which copy
+/// the service was loaded against.
+static PLAIN: AtomicBool = AtomicBool::new(false);
+
+/// A call to the key service in the form it reads.
+fn call(interface: &str) -> Parcel {
+    Parcel::call_like(interface, !PLAIN.load(Ordering::Relaxed))
+}
+
+/// Whether an answer was the service turning the call away rather than
+/// answering it: the marked header meeting a libbinder that does not know
+/// it, which is what a call the driver refused means.
+fn turned_away(e: &anyhow::Error) -> bool {
+    let said = format!("{e:#}").to_lowercase();
+    said.contains("driver refused") || said.contains("expecting header") || said.contains("mixing copies of libbinder")
+}
 
 /// The phone's own key service, the only thing that can use a key the
 /// hardware wrapped.
@@ -137,7 +157,13 @@ impl<'a> KeyMint<'a> {
     /// the service does not answer.
     pub fn open(binder: &'a Binder) -> Result<KeyMint<'a>> {
         if let Some(device) = service::find(binder, SERVICE)? {
-            return Ok(KeyMint { device });
+            let keys = KeyMint { device };
+            // Ask it about itself once, so that a service loaded against
+            // the phone's own libbinder is met the way it reads calls from
+            // the first real question on; whether that answered is not
+            // this step's business.
+            let _ = keys.hardware();
+            return Ok(keys);
         }
         if service::find(binder, OLDER_SERVICE)?.is_some() {
             bail!(
@@ -148,7 +174,20 @@ impl<'a> KeyMint<'a> {
     }
 
     pub fn hardware(&self) -> Result<Hardware> {
-        let reply = self.device.transact(GET_HARDWARE_INFO, &Parcel::call(DEVICE)).context("ask the key service about itself")?;
+        match self.hardware_once() {
+            Err(e) if turned_away(&e) => {
+                // The service was loaded against the phone's own libbinder,
+                // which reads the interface from where the recovery's mark
+                // would be: ask again the way that copy writes a call.
+                PLAIN.store(true, Ordering::Relaxed);
+                self.hardware_once()
+            }
+            answered => answered,
+        }
+    }
+
+    fn hardware_once(&self) -> Result<Hardware> {
+        let reply = self.device.transact(GET_HARDWARE_INFO, &call(DEVICE)).context("ask the key service about itself")?;
         let mut read = reply.read();
         status::ok(&mut read).context("ask the key service about itself")?;
         let end = read.structure()?;
@@ -181,7 +220,7 @@ impl<'a> KeyMint<'a> {
     }
 
     fn convert(&self, key: &[u8]) -> Result<Vec<u8>> {
-        let mut call = Parcel::call(DEVICE);
+        let mut call = call(DEVICE);
         call.blob(key);
         let reply = self.device.transact(CONVERT_STORAGE_KEY, &call).context("make a storage key for this start")?;
         let mut read = reply.read();
@@ -192,7 +231,7 @@ impl<'a> KeyMint<'a> {
     /// What the key service says a key may be used for: each entry is a tag
     /// and the number or length that came with it.
     pub fn authorizations(&self, key_blob: &[u8], app_id: &[u8]) -> Result<Vec<(i32, i64)>> {
-        let mut call = Parcel::call(DEVICE);
+        let mut call = call(DEVICE);
         call.blob(key_blob);
         call.blob(app_id);
         call.blob(&[]);
@@ -269,7 +308,7 @@ impl<'a> KeyMint<'a> {
 
     /// Open a decryption with the key service and keep hold of it.
     fn begin(&self, key_blob: &[u8], app_id: &[u8], nonce: &[u8], note: Option<&Token>) -> Result<Handle<'a>> {
-        let mut call = Parcel::call(DEVICE);
+        let mut call = call(DEVICE);
         call.i32(PURPOSE_DECRYPT);
         call.blob(key_blob);
         Self::gcm_params(&mut call, app_id, nonce);
@@ -303,7 +342,7 @@ impl<'a> KeyMint<'a> {
     /// build. What it is bound to has to be given again, as `params` write
     /// it, or the service cannot tell it is the right key.
     fn upgrade(&self, key_blob: &[u8], params: impl FnOnce(&mut Parcel)) -> Result<Vec<u8>> {
-        let mut call = Parcel::call(DEVICE);
+        let mut call = call(DEVICE);
         call.blob(key_blob);
         params(&mut call);
         let reply = self.device.transact(UPGRADE_KEY, &call).context("renew the key")?;
@@ -313,7 +352,7 @@ impl<'a> KeyMint<'a> {
     }
 
     fn update(&self, operation: &Handle, input: &[u8]) -> Result<Vec<u8>> {
-        let mut call = Parcel::call(OPERATION);
+        let mut call = call(OPERATION);
         call.blob(input);
         call.none();
         call.none();
@@ -324,7 +363,7 @@ impl<'a> KeyMint<'a> {
     }
 
     fn finish(&self, operation: &Handle) -> Result<Vec<u8>> {
-        let mut call = Parcel::call(OPERATION);
+        let mut call = call(OPERATION);
         call.opt_blob(None);
         call.opt_blob(None);
         call.none();
@@ -337,7 +376,7 @@ impl<'a> KeyMint<'a> {
     }
 
     fn abort(&self, operation: &Handle) -> Result<()> {
-        let reply = operation.transact(ABORT, &Parcel::call(OPERATION)).context("drop the decryption")?;
+        let reply = operation.transact(ABORT, &call(OPERATION)).context("drop the decryption")?;
         status::ok(&mut reply.read()).context("drop the decryption")
     }
 

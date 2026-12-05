@@ -73,10 +73,22 @@ impl Parcel {
     /// A call to `interface`, opened with the header libbinder reads before
     /// it looks at anything the method itself takes.
     pub fn call(interface: &str) -> Parcel {
+        Parcel::call_like(interface, true)
+    }
+
+    /// The same call as a libbinder without the recovery's mark writes it:
+    /// the recovery's own copy puts a word before the interface it calls,
+    /// and the copies the phone's vendor partition was built with read the
+    /// interface from where that word is. A service loaded against one of
+    /// those turns a marked call away without reading it, so the mark is
+    /// left out for it.
+    pub fn call_like(interface: &str, marked: bool) -> Parcel {
         let mut p = Parcel::default();
         p.i32(STRICT_MODE_PENALTY_GATHER);
         p.i32(UNSET_WORK_SOURCE);
-        p.i32(HEADER);
+        if marked {
+            p.i32(HEADER);
+        }
         p.string(interface);
         p
     }
