@@ -1,53 +1,77 @@
-//! 把服务目录的每一号都用三种“抬头”各打一遍，看哪一次不是接口名被拒。
+//! 在开机后的系统里，把 recovery 对服务目录和钥匙服务发的那几笔调用原样打一遍。
 
 use anyhow::{Context, Result};
-use skyward_binder::driver::{Binder, Handle};
+use skyward_binder::driver::Binder;
 use skyward_binder::parcel::Parcel;
+use skyward_binder::service;
+use skyward_binder::status;
 
-const DIRECTORY: &str = "android.os.IServiceManager";
-
-fn opened(label: &str) -> Parcel {
-    match label {
-        "bare" => Parcel::call_bare(DIRECTORY),
-        "zero" => {
-            let mut p = Parcel::default();
-            p.i32(0);
-            p.i32(-1);
-            p.string(DIRECTORY);
-            p
-        }
-        _ => Parcel::call_like(DIRECTORY, false),
-    }
-}
+const SERVICE: &str = "android.hardware.security.keymint.IKeyMintDevice/default";
+const KEYMINT: &str = "android.hardware.security.keymint.IKeyMintDevice";
+const KEY: &str = "/metadata/vold/metadata_encryption/key";
 
 fn main() -> Result<()> {
-    println!("== skyward-probe v7 ==");
+    println!("== skyward-probe v8 ==");
     let binder = Binder::open().context("打开 /dev/binder")?;
-    let directory = binder.directory()?;
+    service::settle(&binder).context("问目录该怎么发调用")?;
+    println!("目录包头: {}", if skyward_binder::parcel::marked() { "RECO" } else { "SYST" });
 
-    for code in 1..=8u32 {
-        for label in ["bare", "zero", "min"] {
-            let call = opened(label);
-            let said = match directory.transact(code, &call) {
-                Ok(_) => "通了（没有报错）".to_string(),
-                Err(e) => format!("{e:#}"),
-            };
-            println!("{label} 方法号 {code}: {said}");
+    match service::names(&binder) {
+        Ok(all) => println!("目录列出 {} 个服务", all.len()),
+        Err(e) => println!("目录列不出来（{e:#}）"),
+    }
+
+    let handle = match service::find(&binder, SERVICE) {
+        Ok(Some(handle)) => {
+            println!("find: 找到钥匙服务，pid {}", service::pid(&handle).unwrap_or(0));
+            handle
         }
+        Ok(None) => {
+            println!("find: 没有钥匙服务");
+            return Ok(());
+        }
+        Err(e) => {
+            println!("find: 失败（{e:#}）");
+            return Ok(());
+        }
+    };
+
+    let call = Parcel::call_like(KEYMINT, false);
+    match handle.transact(1, &call) {
+        Ok(reply) => {
+            let mut read = reply.read();
+            match status::ok(&mut read) {
+                Ok(()) => {
+                    let version = read.i32().unwrap_or(-1);
+                    let level = read.i32().unwrap_or(-1);
+                    let name = read.string().unwrap_or_default();
+                    println!("getHardwareInfo: version={version} level={level} name={name:?}");
+                }
+                Err(e) => println!("getHardwareInfo: 被拒（{e:#}）"),
+            }
+        }
+        Err(e) => println!("getHardwareInfo: 发送失败（{e:#}）"),
     }
 
-    // 再把名字递进去，看有没有哪一号是“参数不对”而不是“接口名不对”。
-    for code in 1..=8u32 {
-        let mut call = opened("zero");
-        call.string("android.hardware.security.keymint.IKeyMintDevice/default");
-        let said = match directory.transact(code, &call) {
-            Ok(_) => "通了（要到了答复）".to_string(),
-            Err(e) => format!("{e:#}"),
-        };
-        println!("zero+名字 方法号 {code}: {said}");
+    match std::fs::read(KEY) {
+        Ok(bytes) => {
+            println!("metadata 的 key: 读到 {} 字节", bytes.len());
+            let mut call = Parcel::call_like(KEYMINT, false);
+            call.blob(&bytes);
+            match handle.transact(13, &call) {
+                Ok(reply) => {
+                    let mut read = reply.read();
+                    match status::ok(&mut read) {
+                        Ok(()) => println!("convertStorageKeyToEphemeral: 成功"),
+                        Err(e) => println!("convertStorageKeyToEphemeral: 被拒（{e:#}）"),
+                    }
+                }
+                Err(e) => println!("convertStorageKeyToEphemeral: 发送失败（{e:#}）"),
+            }
+        }
+        Err(e) => println!("metadata 的 key: 读不到（{e}）"),
     }
 
-    let _ = Handle::hold;
     println!("== 结束 ==");
     Ok(())
 }

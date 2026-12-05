@@ -1,10 +1,15 @@
 use anyhow::{bail, Context, Result};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// The mark libbinder writes into every call header. Both ends have to agree
-/// on it: it tells apart the copies of libbinder a phone carries, and the one
-/// the recovery's own programs are built from is the recovery copy.
-const HEADER: i32 = i32::from_be_bytes(*b"RECO");
+/// The mark the recovery's own copy of libbinder writes into every call
+/// header, in place of the one the phone's copies write. Both ends have to
+/// agree on it: the copies a phone carries differ in this one word, and a
+/// call written with the other one is turned away before it is read.
+pub const MARK_OF_THE_RECOVERY: i32 = i32::from_be_bytes(*b"RECO");
+
+/// The mark the copies of libbinder the phone's own partitions were built
+/// with write in its place, read back there as a word of its own.
+pub const MARK_OF_THE_PHONE: i32 = 0x5359_5354;
 
 /// Whether a call opens with the mark of the recovery's own copy of
 /// libbinder. The copies the phone's partitions were built with read the
@@ -93,28 +98,14 @@ impl Parcel {
         Parcel::call_like(interface, marked())
     }
 
-    /// The same call as a libbinder without the recovery's mark writes it:
-    /// the recovery's own copy puts a word before the interface it calls,
-    /// and the copies the phone's vendor partition was built with read the
-    /// interface from where that word is. A service loaded against one of
-    /// those turns a marked call away without reading it, so the mark is
-    /// left out for it.
+    /// The same call as the phone's own copies of libbinder write it: the
+    /// header is the same three words either way, and only the mark in it
+    /// differs, so a caller writes the one the far side reads.
     pub fn call_like(interface: &str, marked: bool) -> Parcel {
         let mut p = Parcel::default();
         p.i32(STRICT_MODE_PENALTY_GATHER);
         p.i32(UNSET_WORK_SOURCE);
-        if marked {
-            p.i32(HEADER);
-        }
-        p.string(interface);
-        p
-    }
-
-    /// A call with nothing before the interface, for the copy of libbinder
-    /// the phone's own partitions were built with: it reads the interface
-    /// as the first thing a call carries.
-    pub fn call_bare(interface: &str) -> Parcel {
-        let mut p = Parcel::default();
+        p.i32(if marked { MARK_OF_THE_RECOVERY } else { MARK_OF_THE_PHONE });
         p.string(interface);
         p
     }
