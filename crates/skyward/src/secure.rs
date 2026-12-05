@@ -261,6 +261,44 @@ fn staged() -> Option<PathBuf> {
     Some(dir.to_path_buf())
 }
 
+/// Where the installed system's C++ runtime is put: the phone's own
+/// partitions, and the services of the phone's that this recovery starts,
+/// are built against a runtime newer than the one the recovery carries,
+/// and a library of theirs that asks a symbol the older one lacks stops
+/// the program before it can register anything.
+const STAGED_RUNTIME: &str = "/kmlibs/runtime";
+
+/// The parts of that runtime. Both are carried: a program links one or
+/// the other by the name its build gives it.
+const RUNTIME: [&str; 2] = ["libc++.so", "libc++_shared.so"];
+
+/// Put the installed system's C++ runtime where the programs of the
+/// phone's own are looked for first, and give that directory.
+///
+/// It is put ahead in the search path rather than preloaded: the linker
+/// ignores a preload for a program started with rights its file does not
+/// grant, which is how the weaver is started, and a search path is read
+/// whatever right a program is given.
+pub fn runtime() -> Option<PathBuf> {
+    let dir = Path::new(STAGED_RUNTIME);
+    let mut put = false;
+    for name in RUNTIME {
+        let from = Path::new(INSTALLED_LIB64).join(name);
+        if !from.is_file() {
+            continue;
+        }
+        if fs::create_dir_all(dir).is_err() {
+            return None;
+        }
+        let into = dir.join(name);
+        if !into.is_file() && fs::copy(&from, &into).is_err() {
+            continue;
+        }
+        put = true;
+    }
+    put.then(|| dir.to_path_buf())
+}
+
 /// Open the bundle of this name and give where it is. A bundle the phone
 /// does not carry gives nothing; one already open is left as it is.
 ///

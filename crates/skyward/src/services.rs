@@ -163,6 +163,15 @@ pub fn start(services: &[Service], libraries: Option<&Path>) -> Result<()> {
             }
             bail!("{} is missing; is its partition mounted?", s.path);
         }
+        // The installed system's C++ runtime comes before the recovery's
+        // own copy, which is older than the symbols the phone's libraries
+        // ask for; the rest of the phone's libraries follow as each
+        // program names them. The recovery's own programs keep the
+        // runtime they were built with: one of them runs another of them,
+        // and the one it runs was not built for the installed system's.
+        if !s.path.starts_with("/system/") && let Some(dir) = crate::secure::runtime() {
+            s.libraries.insert(0, dir.to_string_lossy().into_owned());
+        }
         if let Some(dir) = libraries {
             s.libraries.push(dir.to_string_lossy().into_owned());
         }

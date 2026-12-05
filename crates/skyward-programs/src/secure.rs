@@ -315,12 +315,11 @@ fn weaver(phone: &Phone) -> Result<Vec<Step>> {
     let mut weaver = started(phone, program, Ready::Service(WEAVER.into()), besides(phone, program, WEAVER, |_| false));
     weaver.anew = *through == Through::ElementService;
     // The weaver of this phone's build asks for symbols the recovery's own
-    // copy of the C++ runtime is too old to carry, and dies before it can
-    // register. The runtime the installed system was built with is put
-    // ahead of the recovery's, as it is for the secure world's answers.
-    if Path::new(INSTALLED_RUNTIME).is_file() && !weaver.environment.iter().any(|(n, _)| n == "LD_PRELOAD") {
-        weaver.environment.push(("LD_PRELOAD".to_string(), INSTALLED_RUNTIME.to_string()));
-    }
+    // copy of the C++ runtime is too old to carry. It is not given the
+    // newer one in its environment: the weaver is started with rights its
+    // file does not grant, and the linker drops a preload for such a
+    // program. The runtime is put ahead in the search path of every
+    // program the recovery starts instead.
     out.push(Step::Start(Box::new(weaver)));
     Ok(out)
 }

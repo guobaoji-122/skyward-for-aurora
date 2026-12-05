@@ -171,8 +171,8 @@ for f in libhardware.so libvndksupport.so libdmabufheap.so libc++.so libnetutils
 cp /mnt/system/system/lib64/bootstrap/libdl_android.so /kmlibs/ 2>/dev/null || true
 cp /vendor/lib64/hw/libEseUtils.so /kmlibs/ 2>/dev/null || true
 printf '[recovery]\nnamespace.default.isolated = false\n' > /kmlibs/ld.config.txt
-printf '#!/system/bin/sh\nexport LD_CONFIG_FILE=/kmlibs/ld.config.txt\nexec "$@"\n' > /kmlibs/km.sh
-chmod 755 /kmlibs /kmlibs/km.sh
+printf '#!/system/bin/sh\nexport LD_CONFIG_FILE=/kmlibs/ld.config.txt\nexec "$@"\n' > /kmlibs/radio.sh
+chmod 755 /kmlibs /kmlibs/radio.sh
 chmod 644 /kmlibs/*.so /kmlibs/ld.config.txt 2>/dev/null || true
 echo staged the libraries the radio asks for
 exit 0''']
@@ -257,7 +257,7 @@ groups = ["root"]
 # runner, so libsqlite.so resolves to the VNDK copy the vendor was built
 # against rather than the framework's.
 [[service]]
-path = "/kmlibs/km.sh"
+path = "/kmlibs/radio.sh"
 args = ["/vendor/bin/hw/qcrilNrd"]
 description_text = '<manifest version="1.0" type="device"><hal format="aidl"><name>android.hardware.radio.config</name><version>2</version><fqname>IRadioConfig/default</fqname></hal><hal format="aidl"><name>android.hardware.radio.network</name><version>2</version><fqname>IRadioNetwork/slot1</fqname><fqname>IRadioNetwork/slot2</fqname></hal><hal format="aidl"><name>android.hardware.radio.sim</name><version>2</version><fqname>IRadioSim/slot1</fqname><fqname>IRadioSim/slot2</fqname></hal><hal format="aidl"><name>android.hardware.radio.modem</name><version>2</version><fqname>IRadioModem/slot1</fqname><fqname>IRadioModem/slot2</fqname></hal><hal format="aidl"><name>android.hardware.radio.messaging</name><version>2</version><fqname>IRadioMessaging/slot1</fqname><fqname>IRadioMessaging/slot2</fqname></hal><hal format="aidl"><name>android.hardware.radio.voice</name><version>2</version><fqname>IRadioVoice/slot1</fqname><fqname>IRadioVoice/slot2</fqname></hal><hal format="aidl"><name>android.hardware.radio.data</name><version>2</version><fqname>IRadioData/slot1</fqname><fqname>IRadioData/slot2</fqname></hal><hal format="aidl"><name>android.hardware.radio.sap</name><version>1</version><fqname>ISap/slot1</fqname><fqname>ISap/slot2</fqname></hal></manifest>'
 libraries = ["/kmlibs", "/mnt/system/system/lib64", "/vendor/lib64", "/vendor/lib64/hw", "/system/lib64", "/odm/lib64", "/apex/com.android.i18n/lib64", "/apex/com.android.vndk.v34/lib64"]
@@ -267,7 +267,7 @@ capabilities = ["BLOCK_SUSPEND", "NET_ADMIN", "NET_RAW"]
 optional = true
 
 [[service]]
-path = "/kmlibs/km.sh"
+path = "/kmlibs/radio.sh"
 args = ["/vendor/bin/hw/qcrilNrd", "-c", "2"]
 libraries = ["/kmlibs", "/mnt/system/system/lib64", "/vendor/lib64", "/vendor/lib64/hw", "/system/lib64", "/odm/lib64", "/apex/com.android.i18n/lib64", "/apex/com.android.vndk.v34/lib64"]
 user = "radio"
@@ -280,7 +280,7 @@ optional = true
 # pulls libqcrilNr / libsqlite, hence the apex lib dirs). It only comes up when the
 # satellite modem stack is present; in recovery it may exit 0 if that stack is down.
 [[service]]
-path = "/kmlibs/km.sh"
+path = "/kmlibs/radio.sh"
 args = ["/odm/bin/hw/ntn_rild", "-s", "1"]
 libraries = ["/kmlibs", "/mnt/system/system/lib64", "/vendor/lib64", "/vendor/lib64/hw", "/system/lib64", "/odm/lib64", "/apex/com.android.i18n/lib64", "/apex/com.android.vndk.v34/lib64"]
 user = "root"
@@ -289,7 +289,7 @@ capabilities = ["BLOCK_SUSPEND"]
 optional = true
 
 [[service]]
-path = "/kmlibs/km.sh"
+path = "/kmlibs/radio.sh"
 args = ["/odm/bin/hw/ntn_rild", "-s", "2"]
 libraries = ["/kmlibs", "/mnt/system/system/lib64", "/vendor/lib64", "/vendor/lib64/hw", "/system/lib64", "/odm/lib64", "/apex/com.android.i18n/lib64", "/apex/com.android.vndk.v34/lib64"]
 user = "root"
