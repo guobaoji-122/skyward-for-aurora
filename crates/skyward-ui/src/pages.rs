@@ -668,7 +668,10 @@ pub fn decrypt(cx: &Ctx) -> Frame {
             None,
         ),
         Data::Open => data_status(cx, c, Icon::Folder, l.pick(texts::decrypt::DECRYPTED), Some(l.pick(texts::decrypt::SEE_FILES)), None),
-        Data::Failed(why) => data_status(cx, c, Icon::Lock, l.pick(texts::decrypt::FAILED), None, Some(why)),
+        Data::Failed(why) => {
+            let said = fmt::data_failure(l, why);
+            data_status(cx, c, Icon::Lock, l.pick(texts::decrypt::FAILED), None, Some(&said))
+        }
         Data::Erased => data_status(cx, c, Icon::Wipe, l.pick(texts::data::ERASED), Some(l.pick(texts::decrypt::MADE_ANEW)), None),
     }
 }

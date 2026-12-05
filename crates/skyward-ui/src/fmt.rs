@@ -830,6 +830,36 @@ fn sent(source: Source) -> bool {
 
 /// Why a package from `source` was not installed, for a phone with this
 /// codename, its dates in `zone`.
+/// Why the data partition did not open, in the reader's language where the
+/// reason is one this knows. The reasons are made by the programs that
+/// keep the keys, in the language they are written in; each of the ones a
+/// phone meets often is said here in Chinese, and anything else is left as
+/// it came, so nothing is hidden.
+pub fn data_failure(l: Lang, why: &str) -> String {
+    let said = [
+        ("key service has to be started first", "手机的钥匙服务（keymint）没有运行，需要先启动它"),
+        ("credential service has to be started first", "手机的凭据服务（gatekeeper）没有运行，需要先启动它"),
+        ("weaver has to be started first", "手机的 weaver 服务没有运行，需要先启动它"),
+        ("boot control has to be started first", "手机的启动控制服务没有运行，需要先启动它"),
+        ("the driver refused the call", "钥匙服务拒绝了这次调用，它读不懂传过去的参数（binder 库或方法号不匹配）"),
+        ("the call failed in the driver", "调用在 binder 驱动层失败"),
+        ("an argument that was missing", "服务说少了一个参数"),
+        ("an argument it would not take", "服务不接受这个参数"),
+        ("a refusal on security grounds", "安全策略（SELinux）拒绝了这次调用"),
+        ("a state it was not ready for", "服务还没准备好，稍后再试"),
+        ("something it does not do", "服务不支持这个操作"),
+        ("a value it could not read", "服务读不懂传过去的数据"),
+        ("no key is kept", "这里没有保存密钥"),
+        ("the blob is not a key blob", "这个文件不是密钥文件"),
+    ];
+    if l == Lang::Hans {
+        if let Some((_, chinese)) = said.iter().find(|(needle, _)| why.contains(needle)) {
+            return (*chinese).to_string();
+        }
+    }
+    why.to_string()
+}
+
 pub fn refusal(l: Lang, r: &Refusal, codename: &str, source: Source, zone: &TimeZone) -> String {
     use texts::install::refused;
     let said = |text: Text| l.pick(text).to_string();

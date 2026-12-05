@@ -42,7 +42,7 @@ for f in libhardware.so libvndksupport.so libdmabufheap.so libc++.so libnetutils
 cp /mnt/system/system/lib64/bootstrap/libdl_android.so /kmlibs/ 2>/dev/null || true
 cp /vendor/lib64/hw/libEseUtils.so /kmlibs/ 2>/dev/null || true
 printf '[recovery]\nnamespace.default.isolated = false\n' > /kmlibs/ld.config.txt
-printf '#!/system/bin/sh\nexport LD_CONFIG_FILE=/kmlibs/ld.config.txt\nexec "$@"\n' > /kmlibs/km.sh
+printf '#!/system/bin/sh\nexport LD_CONFIG_FILE=/kmlibs/ld.config.txt\nif [ -f /mnt/system/system/lib64/libc++.so ]; then export LD_PRELOAD=/mnt/system/system/lib64/libc++.so; fi\nexec "$@"\n' > /kmlibs/km.sh
 chmod 755 /kmlibs /kmlibs/km.sh
 chmod 644 /kmlibs/*.so /kmlibs/ld.config.txt 2>/dev/null || true
 echo staged the key libraries
@@ -55,7 +55,8 @@ groups = ["root"]
 # The secure world reaches back into Android through the listeners this
 # daemon registers; the key service waits for them before it can use a key.
 [[service]]
-path = "/vendor/bin/qseecomd"
+path = "/kmlibs/km.sh"
+args = ["/vendor/bin/qseecomd"]
 libraries = ["/system/lib64", "/kmlibs", "/vendor/lib64", "/vendor/lib64/hw", "/odm/lib64", "/mnt/system/system/lib64", "/mnt/system/system/lib64/bootstrap"]
 sockets = ["notify-topology"]
 ready_property = "vendor.sys.listeners.registered"
