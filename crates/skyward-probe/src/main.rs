@@ -117,9 +117,8 @@ fn main() -> Result<()> {
         }
     }
 
-    if let Some(number) = binder.find("android.hardware.gatekeeper.IGatekeeper/default").context("找 gatekeeper")? {
-        println!("gatekeeper 句柄: #{number}");
-        let handle = Handle::hold(&binder, number).context("拿住 gatekeeper")?;
+    if let Some(handle) = service::find(&binder, "android.hardware.gatekeeper.IGatekeeper/default").context("找 gatekeeper")? {
+        println!("gatekeeper: 拿到了");
         match handle.transact(0x5f4e5446, &Parcel::default()) {
             Ok(reply) => {
                 let mut read = reply.read();
