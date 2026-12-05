@@ -2720,6 +2720,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "skyward-probe"
+version = "0.5.1-aurora.13"
+dependencies = [
+ "anyhow",
+ "skyward-binder",
+ "skyward-crypto",
+]
+
+[[package]]
 name = "skyward-programs"
 version = "0.5.1-aurora.13"
 dependencies = [

@@ -14,6 +14,8 @@ fn main() -> Result<()> {
     println!("== skyward-probe ==");
     let binder = Binder::open().context("打开 /dev/binder")?;
     println!("binder: 打开成功");
+    skyward_binder::service::settle(&binder).context("问服务目录该怎么发调用")?;
+    println!("服务目录: 包头已定（marked={}）", skyward_binder::parcel::marked());
 
     match skyward_binder::service::names(&binder) {
         Ok(all) => {

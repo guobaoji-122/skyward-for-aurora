@@ -1,9 +1,26 @@
 use anyhow::{bail, Context, Result};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The mark libbinder writes into every call header. Both ends have to agree
 /// on it: it tells apart the copies of libbinder a phone carries, and the one
 /// the recovery's own programs are built from is the recovery copy.
 const HEADER: i32 = i32::from_be_bytes(*b"RECO");
+
+/// Whether a call opens with the mark of the recovery's own copy of
+/// libbinder. The copies the phone's partitions were built with read the
+/// interface from where the mark sits and turn a marked call away, so a
+/// caller settles this once against the directory it talks to.
+static MARKED: AtomicBool = AtomicBool::new(true);
+
+/// Whether calls are written with the mark.
+pub fn marked() -> bool {
+    MARKED.load(Ordering::Relaxed)
+}
+
+/// Write calls with the mark, or without it.
+pub fn set_marked(on: bool) {
+    MARKED.store(on, Ordering::Relaxed);
+}
 
 /// Strict mode gathers violations rather than acting on them; a caller with
 /// no policy of its own still sets that bit.
@@ -73,7 +90,7 @@ impl Parcel {
     /// A call to `interface`, opened with the header libbinder reads before
     /// it looks at anything the method itself takes.
     pub fn call(interface: &str) -> Parcel {
-        Parcel::call_like(interface, true)
+        Parcel::call_like(interface, marked())
     }
 
     /// The same call as a libbinder without the recovery's mark writes it:

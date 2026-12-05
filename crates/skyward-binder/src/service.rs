@@ -87,6 +87,28 @@ pub fn version(service: &crate::driver::Handle, interface: &str) -> Result<i32> 
     read.i32().with_context(|| what)
 }
 
+/// Settle how the directory reads a call: the recovery's own copy of
+/// libbinder opens a call with a word of its own, and the copy the
+/// phone's own partitions were built with reads the interface from where
+/// that word sits, turning a marked call away. One question tells which
+/// one is answering, and every call after it is written the way it reads.
+#[cfg(target_os = "android")]
+pub fn settle(binder: &crate::driver::Binder) -> Result<()> {
+    if !crate::parcel::marked() {
+        return Ok(());
+    }
+    let directory = binder.directory()?;
+    let mut call = Parcel::call(DIRECTORY);
+    call.i32(DUMP_PRIORITY_ALL);
+    let asked = directory
+        .transact(methods()?.list_services, &call)
+        .and_then(|reply| status::ok(&mut reply.read()));
+    if asked.is_err() {
+        crate::parcel::set_marked(false);
+    }
+    Ok(())
+}
+
 /// The service registered under `name`, or `None` while nothing has
 /// registered it.
 #[cfg(target_os = "android")]

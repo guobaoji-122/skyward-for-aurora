@@ -9,19 +9,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// header. The vendor partition's copy of libbinder turns a marked call
 /// away before reading it, and the first refusal is what says which copy
 /// the service was loaded against.
-static PLAIN: AtomicBool = AtomicBool::new(false);
+static PLAIN: AtomicBool = AtomicBool::new(true);
 
 /// A call to the key service in the form it reads.
 fn call(interface: &str) -> Parcel {
     Parcel::call_like(interface, !PLAIN.load(Ordering::Relaxed))
-}
-
-/// Whether an answer was the service turning the call away rather than
-/// answering it: the marked header meeting a libbinder that does not know
-/// it, which is what a call the driver refused means.
-fn turned_away(e: &anyhow::Error) -> bool {
-    let said = format!("{e:#}").to_lowercase();
-    said.contains("driver refused") || said.contains("expecting header") || said.contains("mixing copies of libbinder")
 }
 
 /// The phone's own key service, the only thing that can use a key the
@@ -174,15 +166,23 @@ impl<'a> KeyMint<'a> {
     }
 
     pub fn hardware(&self) -> Result<Hardware> {
+        // A service the phone's own partitions started reads a call the way
+        // those partitions' libbinder writes one; a service started from
+        // the recovery's own files reads the mark. Neither says which it
+        // is, so the first answer settles it: one question is asked one
+        // way, and the other way when the first did not come back.
         match self.hardware_once() {
-            Err(e) if turned_away(&e) => {
-                // The service was loaded against the phone's own libbinder,
-                // which reads the interface from where the recovery's mark
-                // would be: ask again the way that copy writes a call.
-                PLAIN.store(true, Ordering::Relaxed);
-                self.hardware_once()
+            Ok(answered) => Ok(answered),
+            Err(first) => {
+                PLAIN.store(!PLAIN.load(Ordering::Relaxed), Ordering::Relaxed);
+                match self.hardware_once() {
+                    Ok(answered) => Ok(answered),
+                    Err(_) => {
+                        PLAIN.store(!PLAIN.load(Ordering::Relaxed), Ordering::Relaxed);
+                        Err(first)
+                    }
+                }
             }
-            answered => answered,
         }
     }
 
