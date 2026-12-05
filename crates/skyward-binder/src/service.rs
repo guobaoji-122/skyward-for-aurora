@@ -17,6 +17,8 @@ const DIRECTORY: &str = "android.os.IServiceManager";
 /// which numbering it keeps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Methods {
+    /// Ask for a service, starting one the phone registers lazily.
+    get_service: u32,
     /// Ask for a service without waiting for one that has not registered
     /// yet.
     check_service: u32,
@@ -38,7 +40,7 @@ fn methods_of(_sdk: u32) -> Methods {
     // declared come after everything else there, and the calls below reach
     // it at the numbers it keeps to. Reading the system's version into a
     // property only tells the phone's own programs what to expect.
-    Methods { check_service: 2, add_service: 3, list_services: 4, is_declared: 7 }
+    Methods { get_service: 1, check_service: 2, add_service: 3, list_services: 4, is_declared: 7 }
 }
 
 /// The recovery's own version, which its property files give.
@@ -120,9 +122,12 @@ pub fn find<'a>(binder: &'a crate::driver::Binder, name: &str) -> Result<Option<
     // numberings that declare the two lookups always reaches one of them:
     // a lookup answers nothing for a name nothing has registered, so the
     // first answer that comes back is the directory's.
-    let check = methods()?.check_service;
+    let numbering = methods()?;
     let mut last = anyhow::anyhow!("the service directory was not asked for {name}");
-    for code in [check, if check == 3 { 2 } else { 3 }] {
+    // The first lookup starts a service the phone registers lazily, as the
+    // key service is; the second only says whether one is registered, and
+    // answers nothing for a service that is not running yet.
+    for code in [numbering.get_service, numbering.check_service] {
         let mut call = Parcel::call(DIRECTORY);
         call.string(name);
         let reply = match directory.transact(code, &call) {
