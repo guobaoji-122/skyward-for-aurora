@@ -17,25 +17,32 @@ fn main() -> Result<()> {
     let binder = Binder::open().context("打开 /dev/binder")?;
     println!("binder: 打开成功");
     let directory = binder.directory()?;
-    for label in ["bare", "plain", "reco"] {
-        for code in [4u32, 7u32] {
-            let mut call = match label {
-                "bare" => Parcel::call_bare("android.os.IServiceManager"),
-                "plain" => Parcel::call_like("android.os.IServiceManager", false),
-                _ => Parcel::call_like("android.os.IServiceManager", true),
-            };
-            call.i32(0b1111);
-            match directory.transact(code, &call) {
-                Ok(reply) => {
-                    let mut read = reply.read();
-                    match status::ok(&mut read) {
-                        Ok(()) => println!("目录 {label} 方法号 {code}: 通了"),
-                        Err(e) => println!("目录 {label} 方法号 {code}: 被拒（{e:#}）"),
-                    }
-                }
-                Err(e) => println!("目录 {label} 方法号 {code}: 发送失败（{e:#}）"),
+
+    // 最简单的往返：PING 由 libbinder 自己回答，不经过任何接口检查。
+    // 它通了就说明传输层没问题，问题在包的抬头。
+    match directory.transact(0x5f50_4e47, &Parcel::default()) {
+        Ok(reply) => {
+            println!("PING: 有答复，{} 字节 {:02x?}", reply.bytes().len(), &reply.bytes()[..reply.bytes().len().min(8)]);
+        }
+        Err(e) => println!("PING: 失败（{e:#}）"),
+    }
+
+    let mut bare = Parcel::call_bare("android.os.IServiceManager");
+    print!("bare 抬头: ");
+    for x in bare.bytes() {
+        print!("{x:02x} ");
+    }
+    println!();
+    bare.i32(0b1111);
+    match directory.transact(4, &bare) {
+        Ok(reply) => {
+            let mut read = reply.read();
+            match status::ok(&mut read) {
+                Ok(()) => println!("bare 方法号 4: 通了"),
+                Err(e) => println!("bare 方法号 4: 被拒（{e:#}）"),
             }
         }
+        Err(e) => println!("bare 方法号 4: 发送失败（{e:#}）"),
     }
 
     match skyward_binder::service::names(&binder) {
