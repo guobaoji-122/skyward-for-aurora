@@ -18,7 +18,7 @@ fn enforce(value: &str) -> String {
 }
 
 fn main() -> Result<()> {
-    println!("== skyward-probe v9 ==");
+    println!("== skyward-probe v11 ==");
     let before = enforce("0\n");
     println!("SELinux 原来是 {before}，已尝试临时放宽");
 
@@ -115,6 +115,27 @@ fn main() -> Result<()> {
             }
             Err(e) => println!("metadata 的 key: 读不到（{e}）"),
         }
+    }
+
+    if let Some(number) = binder.find("android.hardware.gatekeeper.IGatekeeper/default").context("找 gatekeeper")? {
+        println!("gatekeeper 句柄: #{number}");
+        let handle = Handle::hold(&binder, number).context("拿住 gatekeeper")?;
+        match handle.transact(0x5f4e5446, &Parcel::default()) {
+            Ok(reply) => {
+                let mut read = reply.read();
+                println!("gatekeeper _NTF: {:?}", read.string().unwrap_or_default());
+            }
+            Err(e) => println!("gatekeeper _NTF: 失败（{e:#}）"),
+        }
+        match handle.transact(0x5f504944, &Parcel::default()) {
+            Ok(reply) => {
+                let mut read = reply.read();
+                println!("gatekeeper _PID: {:?}", read.i32().unwrap_or(-1));
+            }
+            Err(e) => println!("gatekeeper _PID: 失败（{e:#}）"),
+        }
+    } else {
+        println!("gatekeeper: 目录里没有");
     }
 
     enforce("1\n");
