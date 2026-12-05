@@ -22,7 +22,7 @@ fn enforce(value: &str) -> String {
     now
 }
 
-fn look_up(binder: &Binder, wanted: &str) -> Option<u32> {
+fn look_up(binder: &Binder, wanted: &str) -> Option<(u32, String)> {
     let directory = binder.directory().ok()?;
     for (code, flags) in [(1u32, false), (2, false), (1, true), (2, true)] {
         let mut call = Parcel::call(DIRECTORY);
@@ -33,8 +33,15 @@ fn look_up(binder: &Binder, wanted: &str) -> Option<u32> {
         if let Ok(reply) = directory.transact(code, &call) {
             let mut read = reply.read();
             if status::ok(&mut read).is_ok() {
-                if let Ok(Some(number)) = read.object() {
-                    return Some(number);
+                if let Ok(raw) = read.raw(28) {
+                    let hex: Vec<String> = raw.iter().map(|b| format!("{b:02x}")).collect();
+                    let kind = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
+                    let number = u32::from_le_bytes([raw[8], raw[9], raw[10], raw[11]]);
+                    println!("  对象的 {} 字节: {}", hex.len(), hex.join(" "));
+                    if kind == 0x7368_2a85 {
+                        return Some((number, hex.join(" ")));
+                    }
+                    println!("  类型 {kind:#x} 不是句柄，跳过");
                 }
             }
         }
@@ -79,8 +86,17 @@ fn main() -> Result<()> {
 
     for name in SERVICES {
         match look_up(&binder, name) {
-            Some(number) => {
+            Some((number, _)) => {
                 println!("—— {name} 句柄 #{number}");
+                println!("   不拿住直接问：");
+                match binder.transact(number, 0x5f4e5446, &Parcel::default()) {
+                    Ok(reply) => {
+                        let mut read = reply.read();
+                        println!("   直接 _NTF -> {:?}", read.string().unwrap_or_default());
+                    }
+                    Err(e) => println!("   直接 _NTF 失败（{e:#}）"),
+                }
+                println!("   拿住再问：");
                 ask(&binder, name, number);
             }
             None => println!("—— {name}: 目录里没有"),

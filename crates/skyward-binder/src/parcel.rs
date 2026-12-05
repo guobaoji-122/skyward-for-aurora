@@ -300,6 +300,11 @@ impl<'a> Reader<'a> {
     /// object a transaction can carry take the same room, so a reply holding
     /// one of those can still be read past. What follows the object says how
     /// far its interface is meant to travel, which this side does not act on.
+    /// The next `n` bytes as they lie, for looking at rather than reading.
+    pub fn raw(&mut self, n: usize) -> Result<&'a [u8]> {
+        self.take(n)
+    }
+
     pub fn object(&mut self) -> Result<Option<u32>> {
         let raw = self.take(24)?;
         let kind = u32::from_le_bytes(raw[0..4].try_into().expect("four bytes"));
