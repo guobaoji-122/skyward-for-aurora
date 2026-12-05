@@ -1,81 +1,45 @@
-//! 在开机后的系统里，把 recovery 对服务目录和钥匙服务发的那几笔调用原样打一遍。
+//! 问服务目录：你是哪个接口。libbinder 自己在接口检查之前就回答这一问。
 
 use anyhow::{Context, Result};
-use skyward_binder::driver::{Binder, Handle};
+use skyward_binder::driver::Binder;
 use skyward_binder::parcel::Parcel;
-use skyward_binder::status;
 
-const DIRECTORY: &str = "android.os.IServiceManager";
-const SERVICE: &str = "android.hardware.security.keymint.IKeyMintDevice/default";
-const KEYMINT: &str = "android.hardware.security.keymint.IKeyMintDevice";
-const KEY: &str = "/metadata/vold/metadata_encryption/key";
-
-fn ask_keymint(handle: &Handle, marked: bool) {
-    let label = if marked { "reco" } else { "plain" };
-    let call = Parcel::call_like(KEYMINT, marked);
-    match handle.transact(1, &call) {
-        Ok(reply) => {
-            let mut read = reply.read();
-            match status::ok(&mut read) {
-                Ok(()) => println!("  keymint 方法1 {label}: 通了"),
-                Err(e) => println!("  keymint 方法1 {label}: 被拒（{e:#}）"),
-            }
-        }
-        Err(e) => println!("  keymint 方法1 {label}: 发送失败（{e:#}）"),
+fn show(label: &str, bytes: &[u8]) {
+    print!("{label}: {} 字节:", bytes.len());
+    for x in bytes {
+        print!(" {x:02x}");
     }
+    println!();
 }
 
 fn main() -> Result<()> {
-    println!("== skyward-probe v5 ==");
+    println!("== skyward-probe v6 ==");
     let binder = Binder::open().context("打开 /dev/binder")?;
     println!("binder: 打开成功");
     let directory = binder.directory()?;
 
-    // 服务目录的方法号在 Android 16 前后挪过位置，抬头的写法也要试，
-    // 这里每个号都把三种写法递一遍，看哪一组能把对象要回来。
-    let mut found: Option<u32> = None;
-    for code in 1..=12u32 {
-        for label in ["bare", "plain", "reco"] {
-            let mut call = match label {
-                "bare" => Parcel::call_bare(DIRECTORY),
-                "plain" => Parcel::call_like(DIRECTORY, false),
-                _ => Parcel::call_like(DIRECTORY, true),
-            };
-            call.string(SERVICE);
-            let said = match directory.transact(code, &call) {
-                Ok(reply) => {
-                    let mut read = reply.read();
-                    match status::ok(&mut read) {
-                        Ok(()) => match read.object() {
-                            Ok(Some(number)) => {
-                                println!("目录 方法号 {code} {label}: 要到了对象 #{number}");
-                                found = Some(number);
-                                break;
-                            }
-                            Ok(None) => "回了空对象".to_string(),
-                            Err(e) => format!("读对象失败（{e:#}）"),
-                        },
-                        Err(e) => format!("被拒（{e:#}）"),
-                    }
-                }
-                Err(e) => format!("发送失败（{e:#}）"),
-            };
-            println!("目录 方法号 {code} {label}: {said}");
+    match directory.transact(0x5f4e5446, &Parcel::default()) {
+        Ok(reply) => {
+            show("_NTF 原始答复", reply.bytes());
+            let mut read = reply.read();
+            match read.string() {
+                Ok(said) => println!("_NTF 说的是 {said:?}"),
+                Err(e) => println!("_NTF 读不出字符串（{e:#}）"),
+            }
         }
-        if found.is_some() {
-            break;
-        }
+        Err(e) => println!("_NTF 失败（{e:#}）"),
     }
 
-    if let Some(number) = found {
-        let handle = Handle::hold(&binder, number).context("拿住钥匙服务的对象")?;
-        ask_keymint(&handle, false);
-        ask_keymint(&handle, true);
-    }
-
-    match std::fs::read(KEY) {
-        Ok(bytes) => println!("metadata 的 key: 读到 {} 字节", bytes.len()),
-        Err(e) => println!("metadata 的 key: 读不到（{e}）"),
+    match directory.transact(0x5f504944, &Parcel::default()) {
+        Ok(reply) => {
+            show("_PID 原始答复", reply.bytes());
+            let mut read = reply.read();
+            match read.i32() {
+                Ok(pid) => println!("_PID 说的是 {pid}"),
+                Err(e) => println!("_PID 读不出（{e:#}）"),
+            }
+        }
+        Err(e) => println!("_PID 失败（{e:#}）"),
     }
 
     println!("== 结束 ==");
