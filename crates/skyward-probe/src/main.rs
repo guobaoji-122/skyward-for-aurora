@@ -52,7 +52,7 @@ fn main() -> Result<()> {
                                 found = Some(number);
                                 break;
                             }
-                            Ok(None) => format!("回了空对象"),
+                            Ok(None) => "回了空对象".to_string(),
                             Err(e) => format!("读对象失败（{e:#}）"),
                         },
                         Err(e) => format!("被拒（{e:#}）"),
