@@ -125,13 +125,22 @@ pub fn find<'a>(binder: &'a crate::driver::Binder, name: &str) -> Result<Option<
     for code in [check, if check == 3 { 2 } else { 3 }] {
         let mut call = Parcel::call(DIRECTORY);
         call.string(name);
-        let asked = (|| -> Result<Option<u32>> {
-            let reply = directory.transact(code, &call).with_context(|| format!("look up {name}"))?;
-            let mut read = reply.read();
-            status::ok(&mut read).with_context(|| format!("look up {name}"))?;
-            read.object().with_context(|| format!("read what the directory answered for {name}"))
-        })();
+        let reply = match directory.transact(code, &call) {
+            Ok(reply) => reply,
+            Err(e) => {
+                last = e.context(format!("look up {name}"));
+                continue;
+            }
+        };
+        let mut read = reply.read();
+        let asked = status::ok(&mut read)
+            .and_then(|()| read.object())
+            .with_context(|| format!("look up {name}"));
         match asked {
+            // The driver lets the handle go the moment the answer it came
+            // in is given back, so it is taken hold of while the answer is
+            // still here. Holding it after the answer went back takes hold
+            // of nothing, and every call made through it is refused.
             Ok(Some(number)) => return crate::driver::Handle::hold(binder, number).map(Some),
             Ok(None) => return Ok(None),
             Err(e) => last = e,
