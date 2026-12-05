@@ -888,7 +888,7 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     // The keys' programs run under the wrapper stage_key_wrapper writes,
     // which points the linker at the installed system's own C++ runtime;
     // the configuration's own staging program starts only after them.
-    if let Err(e) = secure::stage_key_wrapper() {
+    if let Err(e) = skyward_programs::secure::stage_key_wrapper() {
         skyward_sys::kmsg(&format!("the keys' wrapper is not staged: {e:#}"))?;
     }
     let keys_started = match &found {
