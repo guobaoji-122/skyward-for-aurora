@@ -5,6 +5,8 @@
 
 use anyhow::{Context, Result};
 use skyward_binder::driver::Binder;
+use skyward_binder::parcel::Parcel;
+use skyward_binder::status;
 use skyward_crypto::keymint::KeyMint;
 
 const SERVICE: &str = "android.hardware.security.keymint.IKeyMintDevice/default";
@@ -14,8 +16,27 @@ fn main() -> Result<()> {
     println!("== skyward-probe ==");
     let binder = Binder::open().context("打开 /dev/binder")?;
     println!("binder: 打开成功");
-    skyward_binder::service::settle(&binder).context("问服务目录该怎么发调用")?;
-    println!("服务目录: 包头已定（marked={}）", skyward_binder::parcel::marked());
+    let directory = binder.directory()?;
+    for label in ["bare", "plain", "reco"] {
+        for code in [4u32, 7u32] {
+            let mut call = match label {
+                "bare" => Parcel::call_bare("android.os.IServiceManager"),
+                "plain" => Parcel::call_like("android.os.IServiceManager", false),
+                _ => Parcel::call_like("android.os.IServiceManager", true),
+            };
+            call.i32(0b1111);
+            match directory.transact(code, &call) {
+                Ok(reply) => {
+                    let mut read = reply.read();
+                    match status::ok(&mut read) {
+                        Ok(()) => println!("目录 {label} 方法号 {code}: 通了"),
+                        Err(e) => println!("目录 {label} 方法号 {code}: 被拒（{e:#}）"),
+                    }
+                }
+                Err(e) => println!("目录 {label} 方法号 {code}: 发送失败（{e:#}）"),
+            }
+        }
+    }
 
     match skyward_binder::service::names(&binder) {
         Ok(all) => {

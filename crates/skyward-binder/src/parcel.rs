@@ -110,6 +110,15 @@ impl Parcel {
         p
     }
 
+    /// A call with nothing before the interface, for the copy of libbinder
+    /// the phone's own partitions were built with: it reads the interface
+    /// as the first thing a call carries.
+    pub fn call_bare(interface: &str) -> Parcel {
+        let mut p = Parcel::default();
+        p.string(interface);
+        p
+    }
+
     pub fn bytes(&self) -> &[u8] {
         &self.data
     }
