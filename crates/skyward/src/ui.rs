@@ -1571,7 +1571,13 @@ impl<'a> Pages<'a> {
         // libraries the supplicant does not start, and the WLAN page says why.
         if let Some(w) = &cfg.wlan {
             self.app.state.wlan = Some(Wlan::default());
-            let modules = cfg.modules.sources.iter().map(|s| skyward_modules::source_dir(s)).collect::<Result<Vec<_>>>()?;
+            let modules = {
+            let mut dirs = Vec::new();
+            for s in &cfg.modules.sources {
+                dirs.extend(skyward_modules::source_dirs(s)?);
+            }
+            dirs
+        };
             let libraries = secure::libraries().unwrap_or_else(|e| {
                 let _ = skyward_sys::kmsg(&format!("the vendor interface's libraries are not open: {e:#}"));
                 None

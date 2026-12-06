@@ -9,25 +9,38 @@ pub mod vendor_boot;
 /// Where a module source's files are in the recovery: the vendor_boot
 /// ramdisk's modules under /lib/modules, the vendor_dlkm and vendor
 /// partitions where they are mounted, and the kernel's own modules in
-/// system_dlkm, which it also keeps in one folder.
-pub fn source_dir(source: &str) -> Result<PathBuf> {
-    Ok(PathBuf::from(match source {
-        "vendor_boot" => "/lib/modules",
-        "vendor_dlkm" => "/vendor_dlkm/lib/modules",
-        "vendor" => "/vendor/lib/modules",
-        "system_dlkm" => "/system_dlkm/flatten/lib/modules",
+/// system_dlkm, which it keeps in the folder named for the kernel's own
+/// release -- the ones its maker built and signed with the key the kernel
+/// carries -- and, for the files that tree is without, in the older
+/// `flatten` folder beside them.
+pub fn source_dirs(source: &str) -> Result<Vec<PathBuf>> {
+    Ok(match source {
+        "vendor_boot" => vec![PathBuf::from("/lib/modules")],
+        "vendor_dlkm" => vec![PathBuf::from("/vendor_dlkm/lib/modules")],
+        "vendor" => vec![PathBuf::from("/vendor/lib/modules")],
+        "system_dlkm" => {
+            let mut dirs = Vec::new();
+            if let Ok(release) = fs::read_to_string("/proc/sys/kernel/osrelease") {
+                let release = release.trim();
+                if !release.is_empty() {
+                    dirs.push(PathBuf::from("/system_dlkm/lib/modules").join(release));
+                }
+            }
+            dirs.push(PathBuf::from("/system_dlkm/flatten/lib/modules"));
+            dirs
+        }
         _ => bail!("unknown module source {source:?}"),
-    }))
+    })
 }
 
 /// Load `names` (module names without `.ko`) with their dependencies. Each
-/// comes from the first of `dirs` that holds it, and its dependencies from
-/// that directory's modules.dep; a module the kernel already has counts as
-/// loaded. A module the kernel refuses to take is passed over rather than
-/// the whole loading given up -- a kernel that keeps a symbol to itself,
-/// as the Qualcomm kernel keeps its radio symbols, has said its word -- and
-/// is named in the refusals returned with the files loaded. Returns the
-/// files loaded, dependencies first.
+/// comes from the first of `dirs` that holds it, nested or not, and its
+/// dependencies from that directory's modules.dep; a module the kernel
+/// already has counts as loaded. A module the kernel refuses to take is
+/// passed over rather than the whole loading given up -- a kernel that keeps
+/// a symbol to itself, as the Qualcomm kernel keeps its radio symbols, has
+/// said its word -- and is named in the refusals returned with the files
+/// loaded. Returns the files loaded, dependencies first.
 pub fn load(dirs: &[PathBuf], names: &[String]) -> Result<(Vec<PathBuf>, Vec<String>)> {
     let mut loaded = Vec::new();
     let mut refused = Vec::new();
@@ -35,17 +48,22 @@ pub fn load(dirs: &[PathBuf], names: &[String]) -> Result<(Vec<PathBuf>, Vec<Str
         let file = format!("{name}.ko");
         let dir = dirs
             .iter()
-            .find(|d| d.join(&file).is_file())
-            .ok_or_else(|| anyhow!("{file} is in none of {dirs:?}"))?;
+            .find(|d| d.join(&file).is_file() || find_file(d, &file).is_some())
+            .ok_or_else(|| anyhow!("the module {name} is in none of the module sources"))?;
         let graph = parse_dep(dir)?;
         for m in graph.load_order(std::slice::from_ref(&file)) {
             let path = graph
                 .resolve_path(&m)
-                .ok_or_else(|| anyhow!("{m} is listed in {}/modules.dep but missing", dir.display()))?;
+                .ok_or_else(|| anyhow!("the module {m} is named in its modules.dep but missing"))?;
             match insmod(&path, "") {
                 Ok(()) => loaded.push(path),
                 Err(e) if e.downcast_ref::<std::io::Error>().and_then(|io| io.raw_os_error()) == Some(libc::EACCES) => {
                     refused.push(format!("{}: {e}", path.display()))
+                }
+                Err(e) if e.downcast_ref::<std::io::Error>().and_then(|io| io.raw_os_error()) == Some(libc::ENOENT) => {
+                    // The file was found, so ENOENT here is the kernel saying
+                    // a symbol the module asks for is one it has not.
+                    return Err(anyhow!("the kernel has none of the symbols the module {} needs", path.display()));
                 }
                 Err(e) => return Err(e).with_context(|| format!("finit_module {}", path.display())),
             }
@@ -192,5 +210,37 @@ mod tests {
     #[test]
     fn strips_paths_to_basenames() {
         assert_eq!(basename("kernel/drivers/foo/bar.ko"), "bar.ko");
+    }
+
+    #[test]
+    fn finds_a_module_nested_in_its_tree() {
+        let root = std::env::temp_dir().join(format!("skyward-modules-test-{}", std::process::id()));
+        let tree = root.join("kernel/net/rfkill");
+        fs::create_dir_all(&tree).unwrap();
+        fs::write(tree.join("rfkill.ko"), b"").unwrap();
+        let found = find_file(&root, "rfkill.ko");
+        fs::remove_dir_all(&root).unwrap();
+        assert!(found.is_some(), "a module nested in its tree is found");
+    }
+
+    #[test]
+    fn system_dlkm_speaks_the_kernel_release_first() {
+        let dirs = source_dirs("system_dlkm").unwrap();
+        let release = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
+        let release = release.trim().to_string();
+        if release.is_empty() {
+            assert_eq!(dirs, vec![PathBuf::from("/system_dlkm/flatten/lib/modules")]);
+        } else {
+            assert_eq!(
+                dirs,
+                vec![PathBuf::from("/system_dlkm/lib/modules").join(&release), PathBuf::from("/system_dlkm/flatten/lib/modules")],
+                "the release's own modules are asked before the older flatten folder"
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_sources_are_named() {
+        assert!(source_dirs("no_such_source").is_err());
     }
 }

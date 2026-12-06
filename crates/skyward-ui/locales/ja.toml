@@ -394,6 +394,10 @@ changed_read = "読み取り中にファイルが変更されました。もう�
 [wlan]
 turn_on_note = "オンにすると、システムアップデートと Skyward の新しいバージョンを Wi-Fi でダウンロードできます。"
 cant_turn_on = "Wi-Fi をオンにできませんでした：{why}"
+why_no_module = "モジュール {name} はどのモジュールソースにもありません"
+why_missing_symbols = "カーネルにはモジュール {file} が必要とするシンボルがありません"
+why_kernel_refused = "カーネルは {file} を受け入れませんでした：{reason}"
+why_no_interface = "ドライバーは {secs} 秒で {iface} を出しませんでした"
 turning_on_wlan = "Wi-Fi をオンにしています"
 nearby = "近くのネットワークを選択"
 refresh = "再読み込み"

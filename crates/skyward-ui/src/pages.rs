@@ -2948,7 +2948,7 @@ pub fn wlan(cx: &Ctx) -> Frame {
     let mut y = entry.bottom;
     match &w.power {
         Power::Off => y = widgets::footnote(&mut c, t, f, y, l.pick(texts::wlan::TURN_ON_NOTE)),
-        Power::Failed(why) => y = widgets::footnote(&mut c, t, f, y, &texts::wlan::cant_turn_on(l, why)),
+        Power::Failed(why) => y = widgets::footnote(&mut c, t, f, y, &texts::wlan::cant_turn_on(l, &fmt::wlan_why(l, why))),
         Power::Starting => y = widgets::footnote(&mut c, t, f, y, l.pick(texts::wlan::TURNING_ON_WLAN)),
         Power::On => {
             let locked = |s: Security| !matches!(s, Security::Open | Security::Owe);

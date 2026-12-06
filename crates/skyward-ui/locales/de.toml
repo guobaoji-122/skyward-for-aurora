@@ -397,6 +397,10 @@ changed_read = "Die Datei hat sich beim Lesen geändert. Wähle sie noch einmal 
 [wlan]
 turn_on_note = "Wenn aktiviert, können Systemupdates und neue Versionen von Skyward über WLAN heruntergeladen werden."
 cant_turn_on = "WLAN konnte nicht eingeschaltet werden: {why}"
+why_no_module = "das Modul {name} ist in keiner der Modulquellen"
+why_missing_symbols = "dem Kernel fehlen Symbole, die das Modul {file} braucht"
+why_kernel_refused = "der Kernel nahm {file} nicht an: {reason}"
+why_no_interface = "der Treiber brachte {iface} nicht in {secs} Sekunden"
 turning_on_wlan = "WLAN wird eingeschaltet"
 nearby = "Netzwerk in der Nähe wählen"
 refresh = "Aktualisieren"

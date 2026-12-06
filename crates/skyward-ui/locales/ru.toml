@@ -403,6 +403,10 @@ changed_read = "Файл изменился во время чтения. Выб
 [wlan]
 turn_on_note = "Если включено, обновления системы и новые версии Skyward можно скачивать по Wi-Fi."
 cant_turn_on = "Не удалось включить Wi-Fi: {why}"
+why_no_module = "модуля {name} нет ни в одном из источников модулей"
+why_missing_symbols = "в ядре нет символов, необходимых модулю {file}"
+why_kernel_refused = "ядро не приняло {file}: {reason}"
+why_no_interface = "драйвер за {secs} с не создал {iface}"
 turning_on_wlan = "Включение Wi-Fi"
 nearby = "Выберите сеть поблизости"
 refresh = "Обновить"

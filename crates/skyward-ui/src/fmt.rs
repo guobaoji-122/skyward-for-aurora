@@ -1158,6 +1158,38 @@ pub fn export_failed(l: Lang, why: &str) -> String {
     texts::logs::export_failed(l, why)
 }
 
+/// The WLAN page's why, in the language the pages speak. The failures the
+/// WLAN says are a few set sentences, each one translated here; one that is
+/// none of them is said as it came.
+pub fn wlan_why(l: Lang, why: &str) -> String {
+    if let Some(name) = why
+        .strip_prefix("the module ")
+        .and_then(|s| s.strip_suffix(" is in none of the module sources"))
+    {
+        return texts::wlan::why_no_module(l, name);
+    }
+    if let Some(file) = why
+        .strip_prefix("the kernel has none of the symbols the module ")
+        .and_then(|s| s.strip_suffix(" needs"))
+    {
+        return texts::wlan::why_missing_symbols(l, file);
+    }
+    if let Some(rest) = why.strip_prefix("finit_module ") {
+        if let Some((file, reason)) = rest.split_once(": ") {
+            return texts::wlan::why_kernel_refused(l, file, reason);
+        }
+    }
+    if let Some(rest) = why.strip_prefix("the driver made no ") {
+        if let Some((iface, secs)) = rest.split_once(" in ") {
+            let secs = secs.trim_end_matches(" seconds");
+            if secs.chars().all(|c| c.is_ascii_digit()) && !secs.is_empty() {
+                return texts::wlan::why_no_interface(l, iface, secs);
+            }
+        }
+    }
+    why.to_string()
+}
+
 /// A screenshot went into the gallery's screenshots.
 pub const SCREENSHOT_SAVED: Text = texts::screenshot::SAVED;
 
