@@ -792,7 +792,27 @@ fn bring_up(cfg: &Config, modules: &[PathBuf]) -> Result<()> {
         for file in &cfg.firmware {
             place(file)?;
         }
-        let (loaded, refused) = skyward_modules::load(modules, &cfg.modules)?;
+        // The modules the phone's own system starts its WLAN with come from
+        // its own vendor_boot, built by its own maker, and the kernel keeps
+        // the radio symbols for the modules it hears from there. Unpacked,
+        // they are asked first; the partitions' own modules stay for the
+        // files the phone's ramdisk carries none of.
+        let mut dirs = modules.to_vec();
+        let suffix = skyward_block::slot_suffix()?.unwrap_or_default();
+        let stock = skyward_modules::vendor_boot::unpack_dlkm(
+            &skyward_modules::vendor_boot::partition(Path::new(skyward_block::BY_NAME), &suffix),
+            Path::new(skyward_modules::vendor_boot::STOCK_DIR),
+        );
+        match &stock {
+            Ok(files) => {
+                dirs.insert(0, PathBuf::from(skyward_modules::vendor_boot::STOCK_DIR));
+                skyward_sys::kmsg(&format!("the phone's own dlkm ramdisk is unpacked: {} modules", files.len()))?;
+            }
+            Err(e) => {
+                let _ = skyward_sys::kmsg(&format!("the phone's own dlkm ramdisk is not unpacked: {e:#}"));
+            }
+        }
+        let (loaded, refused) = skyward_modules::load(&dirs, &cfg.modules)?;
         for path in loaded {
             skyward_sys::kmsg(&format!("loaded {}", path.display()))?;
         }

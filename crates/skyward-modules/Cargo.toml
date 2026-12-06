@@ -10,6 +10,7 @@ workspace = true
 [dependencies]
 anyhow = { workspace = true }
 libc = { workspace = true }
+skyward-bootimg = { path = "../skyward-bootimg" }
 
 [dev-dependencies]
 tempfile = "3.27.0"

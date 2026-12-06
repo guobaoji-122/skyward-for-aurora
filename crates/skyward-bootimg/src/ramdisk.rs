@@ -49,11 +49,16 @@ pub struct Ramdisk {
 }
 
 impl Ramdisk {
-    /// Unpack an LZ4 (legacy framing) compressed newc archive, as Android
-    /// boot images carry.
+    /// Unpack an LZ4 compressed newc archive, as Android boot images carry:
+    /// the legacy framing their tools pack with, or a standard frame.
     pub fn decode(compressed: &[u8]) -> Result<Self> {
-        let mut cpio = Vec::new();
-        lz4_flex::frame::FrameDecoder::new(compressed).read_to_end(&mut cpio).context("lz4 decode")?;
+        let cpio = if compressed.len() >= 4 && compressed[..4] == [0x02, 0x21, 0x4C, 0x18] {
+            unpack_lz4_legacy(compressed)?
+        } else {
+            let mut cpio = Vec::new();
+            lz4_flex::frame::FrameDecoder::new(compressed).read_to_end(&mut cpio).context("lz4 decode")?;
+            cpio
+        };
         let mut entries = Vec::new();
         let mut rest = Cursor::new(cpio.as_slice());
         loop {
@@ -264,6 +269,28 @@ const LZ4_LEGACY_BLOCK: usize = 8 << 20;
 /// the bootloader joins as one such stream, going on from one into the next
 /// only where that one starts with the magic number. Compressed in process,
 /// with no `lz4` tool, as the recovery does on the phone.
+/// Unpack the legacy framing, whose blocks the kernel's own unpacker
+/// reads: a count of the compressed bytes, then the block, a last one
+/// shorter than the rest.
+pub fn unpack_lz4_legacy(input: &[u8]) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut off = 4;
+    while off + 4 <= input.len() {
+        let comp = usize::try_from(u32::from_le_bytes(input[off..off + 4].try_into().context("a legacy block count")?))?;
+        if comp == 0 {
+            break;
+        }
+        let chunk = input
+            .get(off + 4..off + 4 + comp)
+            .context("a legacy block runs past the end of the archive")?;
+        let mut block = vec![0u8; LZ4_LEGACY_BLOCK];
+        let taken = lz4_flex::block::decompress_into(chunk, &mut block).context("a legacy block does not unpack")?;
+        out.extend_from_slice(&block[..taken]);
+        off += 4 + comp;
+    }
+    Ok(out)
+}
+
 pub fn lz4_legacy(input: &[u8]) -> Vec<u8> {
     let mut out = LZ4_LEGACY_MAGIC.to_le_bytes().to_vec();
     for chunk in input.chunks(LZ4_LEGACY_BLOCK) {
