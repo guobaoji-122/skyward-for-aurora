@@ -725,35 +725,29 @@ fn wait_for_partition_nodes(slot: skyward_vab::Slot) {
     // kernel's own coldboot pass to be made, and are not made at all on
     // some; the names themselves the kernel knows as soon as it has the
     // devices, and says in each one's uevent file. Where the links are
-    // not there, ask the kernel instead of waiting the wait out: the
-    // partitions are mounted by their names in the phone's own table,
-    // which reads the devices wherever they are, and none of this wait
-    // has ever held a mount up. What it misses is said, with what was
-    // scanned, so the next run tells why.
+    // not there, ask the kernel once instead of waiting: the partitions
+    // are mounted by their names in the phone's own table, which reads
+    // the devices wherever they are, and no wait here has ever held a
+    // mount up. What the kernel says of the names is reported, so the
+    // next run tells why.
     let mut scanned = 0usize;
     let mut sample = String::new();
-    while !ready && began.elapsed() < std::time::Duration::from_secs(2) {
-        if let Ok(devices) = std::fs::read_dir("/sys/dev/block") {
-            for device in devices.flatten() {
-                scanned += 1;
-                if let Ok(uevent) = std::fs::read_to_string(device.path().join("uevent")) {
-                    if sample.is_empty() && !uevent.trim().is_empty() {
-                        sample = uevent.lines().next().unwrap_or("").to_string();
-                    }
-                    ready = uevent.lines().any(|line| line == expected);
-                    if ready {
-                        break;
-                    }
+    if let Ok(devices) = std::fs::read_dir("/sys/dev/block") {
+        for device in devices.flatten() {
+            scanned += 1;
+            if let Ok(uevent) = std::fs::read_to_string(device.path().join("uevent")) {
+                if sample.is_empty() && !uevent.trim().is_empty() {
+                    sample = uevent.lines().next().unwrap_or("").to_string();
+                }
+                if uevent.lines().any(|line| line == expected) {
+                    ready = true;
+                    break;
                 }
             }
         }
-        if ready {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(200));
     }
     let _ = skyward_sys::kmsg(&format!(
-        "the partition names {} after {} ms, {} block devices scanned in sysfs{}",
+        "the partition names {} after {} ms, {} block devices asked in sysfs{}",
         if ready { "are ready" } else { "did not appear" },
         began.elapsed().as_millis(),
         scanned,

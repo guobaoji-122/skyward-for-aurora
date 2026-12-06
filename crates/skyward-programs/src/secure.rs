@@ -31,6 +31,13 @@ const WEAVER: &str = "android.hardware.weaver.IWeaver/default";
 pub const SUSPEND: &str = "android.system.suspend.ISystemSuspend/default";
 const SUSPEND_PROGRAM: &str = "system_suspend";
 
+/// The wrapper the keys' libraries are staged for, which points the
+/// linker at the installed system's own: the suspend control's program
+/// is of the installed system, and the recovery's own linker stops it
+/// where the control is not among the services of its own kind.
+const KEY_WRAPPER: &str = "/kmlibs/km.sh";
+const SUSPEND_FALLBACK: &str = "/mnt/system/system/bin/system_suspend";
+
 /// The service of one secure element, by its package and its interface,
 /// and what the ones built into the phone are named after, as opposed to
 /// the SIM cards'.
@@ -318,15 +325,28 @@ fn weaver(phone: &Phone) -> Result<Vec<Step>> {
     let mut out = Vec::new();
     // The weaver's transport takes its wake lock through the suspend
     // control before it sends, so the control is served before the weaver
-    // is started, as the phone's own init serves it.
-    if let Some(suspend) = named(phone, SUSPEND_PROGRAM)? {
-        out.push(Step::Start(Box::new(started(
-            phone,
-            suspend,
-            Ready::Service(SUSPEND.into()),
-            besides(phone, suspend, SUSPEND, |_| false),
-        ))));
-    }
+    // is started, as the phone's own init serves it. The phone's init
+    // defines the control in a script the recovery reads no programs
+    // from, so where no script names it, the program the installed
+    // system keeps is started through the keys' own wrapper, which
+    // points the linker at the installed system's libraries.
+    let suspend = match named(phone, SUSPEND_PROGRAM)? {
+        Some(program) => started(phone, program, Ready::Service(SUSPEND.into()), besides(phone, program, SUSPEND, |_| false)),
+        None => Started {
+            service: Service {
+                path: KEY_WRAPPER.to_string(),
+                args: vec![SUSPEND_FALLBACK.to_string()],
+                ready_service: Some(SUSPEND.to_string()),
+                user: Some("system".to_string()),
+                groups: vec!["system".to_string(), "wakelock".to_string()],
+                ..Service::default()
+            },
+            sockets: Vec::new(),
+            environment: Vec::new(),
+            anew: false,
+        },
+    };
+    out.push(Step::Start(Box::new(suspend)));
     let program = behind(phone, "the weaver", WEAVER, |file| file.contains("weaver-service"))?;
     let file = file_name(program);
     let (_, through, driver) = WEAVERS.iter().find(|(ending, ..)| file.ends_with(ending)).with_context(|| format!("{} is a weaver of a make the recovery does not know", program.path))?;
