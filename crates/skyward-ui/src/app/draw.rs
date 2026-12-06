@@ -165,11 +165,16 @@ impl App {
     /// while a cable has just gone in, both as dark as the content stands
     /// as the panel goes off or comes up. The dark panel shows the clock
     /// the settings keep on, alone, as the finger dragging it up takes it
-    /// with it.
+    /// with it; the settings asking for a double tap keep a dark panel
+    /// alive but black, so its ear for the finger stays on.
     pub fn compose(&mut self, out: &mut Canvas, f: &Fonts, info: &DeviceInfo, clock: &str, now: u64) {
         if !self.display_on && self.aod {
-            let drag = self.aod_drag;
-            self.compose_aod(out, f, info, clock, drag);
+            if self.state.always_on {
+                let drag = self.aod_drag;
+                self.compose_aod(out, f, info, clock, drag);
+            } else {
+                out.clear(Rgba::rgb(0, 0, 0));
+            }
             return;
         }
         let charge = self.charging.as_ref().map_or(0.0, |c| c.shown.level(now));

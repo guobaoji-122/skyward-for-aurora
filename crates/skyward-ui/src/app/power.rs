@@ -107,8 +107,10 @@ impl App {
         self.display_on = false;
         self.bright = full_brightness();
         // The settings keeping the clock on leave it showing on the dark
-        // panel, at its own low light.
-        self.aod = self.state.always_on;
+        // panel, at its own low light. The settings asking for a double
+        // tap keep the panel alive however it shows, for a dark panel
+        // turned wholly off hears no finger.
+        self.aod = self.state.always_on || self.state.double_tap;
         self.aod_drag = None;
         self.swipe = None;
         self.waker.reset();
@@ -300,6 +302,26 @@ mod tests {
         assert!(app.touch(Touch::Down(140.0, 120.0), &f, 7300).is_empty());
         assert!(app.touch(Touch::Up, &f, 7400).is_empty());
         assert!(app.display_on(), "the second tap lights the panel");
+    }
+
+    /// The double tap is heard even where the clock shows nothing: the
+    /// panel the clock would show is kept alive but black, and the second
+    /// tap lights it whole.
+    #[test]
+    fn the_double_tap_is_heard_where_no_clock_shows() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.always_on = false;
+        app.state.double_tap = true;
+        press(&mut app, Key::Power, 0);
+        assert!(!app.display_on());
+        app.tick(365);
+        assert!(app.panel(365).is_some(), "the dark panel is kept alive for the finger");
+        assert!(app.touch(Touch::Down(100.0, 100.0), &f, 1000).is_empty());
+        assert!(app.touch(Touch::Up, &f, 1100).is_empty());
+        assert!(app.touch(Touch::Down(100.0, 100.0), &f, 1300).is_empty());
+        assert!(app.touch(Touch::Up, &f, 1400).is_empty());
+        assert!(app.display_on(), "the double tap lights the black panel");
     }
 
     /// The settings asking nothing of the double tap leave the dark

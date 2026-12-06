@@ -792,8 +792,12 @@ fn bring_up(cfg: &Config, modules: &[PathBuf]) -> Result<()> {
         for file in &cfg.firmware {
             place(file)?;
         }
-        for path in skyward_modules::load(modules, &cfg.modules)? {
+        let (loaded, refused) = skyward_modules::load(modules, &cfg.modules)?;
+        for path in loaded {
             skyward_sys::kmsg(&format!("loaded {}", path.display()))?;
+        }
+        for why in refused {
+            skyward_sys::kmsg(&format!("the kernel refused {}: it is passed over", why))?;
         }
         for w in &cfg.writes {
             fs::write(&w.path, &w.value).with_context(|| format!("write {} to {}", w.value, w.path))?;

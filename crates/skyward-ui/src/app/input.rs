@@ -25,7 +25,7 @@ impl App {
                     self.waker.move_to(x, y, slop);
                     if let Some((down, _)) = self.swipe {
                         self.swipe = Some((down, y));
-                        if self.aod && down - y > 0.0 {
+                        if self.state.always_on && down - y > 0.0 {
                             self.aod_drag = Some(down - y);
                             self.dirty = true;
                         }
@@ -36,7 +36,7 @@ impl App {
                     // The double tap wakes as the settings ask; the swipe
                     // up takes the clock's panel whenever the clock shows.
                     let tapped = self.state.double_tap && self.waker.up(now);
-                    if tapped || (self.aod && swiped) {
+                    if tapped || (self.state.always_on && swiped) {
                         self.wake(now);
                     } else if self.aod {
                         self.aod_drag = None;

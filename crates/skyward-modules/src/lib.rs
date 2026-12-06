@@ -22,9 +22,14 @@ pub fn source_dir(source: &str) -> Result<PathBuf> {
 /// Load `names` (module names without `.ko`) with their dependencies. Each
 /// comes from the first of `dirs` that holds it, and its dependencies from
 /// that directory's modules.dep; a module the kernel already has counts as
-/// loaded. Returns the files loaded, dependencies first.
-pub fn load(dirs: &[PathBuf], names: &[String]) -> Result<Vec<PathBuf>> {
+/// loaded. A module the kernel refuses to take is passed over rather than
+/// the whole loading given up -- a kernel that keeps a symbol to itself,
+/// as the Qualcomm kernel keeps its radio symbols, has said its word -- and
+/// is named in the refusals returned with the files loaded. Returns the
+/// files loaded, dependencies first.
+pub fn load(dirs: &[PathBuf], names: &[String]) -> Result<(Vec<PathBuf>, Vec<String>)> {
     let mut loaded = Vec::new();
+    let mut refused = Vec::new();
     for name in names {
         let file = format!("{name}.ko");
         let dir = dirs
@@ -36,11 +41,16 @@ pub fn load(dirs: &[PathBuf], names: &[String]) -> Result<Vec<PathBuf>> {
             let path = graph
                 .resolve_path(&m)
                 .ok_or_else(|| anyhow!("{m} is listed in {}/modules.dep but missing", dir.display()))?;
-            insmod(&path, "")?;
-            loaded.push(path);
+            match insmod(&path, "") {
+                Ok(()) => loaded.push(path),
+                Err(e) if e.downcast_ref::<std::io::Error>().and_then(|io| io.raw_os_error()) == Some(libc::EACCES) => {
+                    refused.push(format!("{}: {e}", path.display()))
+                }
+                Err(e) => return Err(e).with_context(|| format!("finit_module {}", path.display())),
+            }
         }
     }
-    Ok(loaded)
+    Ok((loaded, refused))
 }
 
 /// A `modules.dep` graph: each module file mapped to the module files it
