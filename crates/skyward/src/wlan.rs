@@ -15,6 +15,7 @@ use skyward_sys::worker::{self, Teller};
 use std::fs;
 use std::net::Ipv4Addr;
 use std::os::fd::RawFd;
+use std::os::linux::fs::MetadataExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command as Process, Stdio};
@@ -878,15 +879,26 @@ fn busy(e: &anyhow::Error) -> bool {
 
 /// Where a device stands mounted now, as the kernel's table tells: the
 /// first folder it is mounted at, if it is mounted at all.
+/// Where a device stands mounted now, as the kernel's table tells: the
+/// first folder it is mounted at, if it is mounted at all. The table names
+/// a device as whoever mounted it named it, and the paths to one block
+/// device are many -- its by-name link, the by-name link through
+/// bootdevice, the device node itself -- so the device is told by what it
+/// is, and not by any one path's name.
 fn standing(device: &Path) -> Option<PathBuf> {
     let table = fs::read_to_string("/proc/mounts").ok()?;
     let want = device.to_string_lossy().into_owned();
+    let alike = fs::canonicalize(device).ok().map(|p| p.to_string_lossy().into_owned());
+    let number = fs::metadata(device).ok().map(|m| m.rdev());
     for line in table.lines() {
         let mut fields = line.split_whitespace();
-        if fields.next() != Some(want.as_str()) {
-            continue;
+        let (Some(src), Some(at)) = (fields.next(), fields.next()) else { continue };
+        let src = src.replace("\\040", " ").replace("\\011", "\t");
+        let at = at.replace("\\040", " ").replace("\\011", "\t");
+        let same_number = number.is_some_and(|n| fs::metadata(&src).ok().map(|m| m.rdev()) == Some(n));
+        if src == want || Some(src.clone()) == alike || same_number {
+            return Some(PathBuf::from(at));
         }
-        return fields.next().map(|at| PathBuf::from(at.replace("\\040", " ").replace("\\011", "\t")));
     }
     None
 }

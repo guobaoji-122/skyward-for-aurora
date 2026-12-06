@@ -302,6 +302,31 @@ mod tests {
         assert!(app.display_on(), "the second tap lights the panel");
     }
 
+    /// The settings asking nothing of the double tap leave the dark
+    /// panel's clock to the swipe alone: a double tap then wakes nothing,
+    /// and a swipe up does.
+    #[test]
+    fn the_double_tap_off_leaves_the_swipe_alone_to_wake() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.double_tap = false;
+        app.state.always_on = true;
+        press(&mut app, Key::Power, 0);
+        assert!(!app.display_on());
+        // Two quick taps near one another wake nothing.
+        assert!(app.touch(Touch::Down(100.0, 100.0), &f, 1000).is_empty());
+        assert!(app.touch(Touch::Up, &f, 1100).is_empty());
+        assert!(app.touch(Touch::Down(140.0, 120.0), &f, 1300).is_empty());
+        assert!(app.touch(Touch::Up, &f, 1400).is_empty());
+        assert!(!app.display_on(), "the double tap is as the settings say");
+        // A swipe up the clock's whole way wakes it.
+        let up = 64.0 * PPD;
+        assert!(app.touch(Touch::Down(200.0, 1000.0), &f, 3000).is_empty());
+        assert!(app.touch(Touch::Move(200.0, 1000.0 - up - 10.0), &f, 3100).is_empty());
+        assert!(app.touch(Touch::Up, &f, 3200).is_empty());
+        assert!(app.display_on(), "the swipe lights the panel still");
+    }
+
     /// The clock the settings keep on the dark panel is taken up by a
     /// swipe: the clock rises with the finger, and a long enough swipe
     /// lights the panel whole.

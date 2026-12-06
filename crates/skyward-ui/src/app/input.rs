@@ -33,7 +33,9 @@ impl App {
                 }
                 Touch::Up => {
                     let swiped = self.swipe.take().is_some_and(|(down, up)| down - up >= m.dp(64.0));
-                    let tapped = self.waker.up(now);
+                    // The double tap wakes as the settings ask; the swipe
+                    // up takes the clock's panel whenever the clock shows.
+                    let tapped = self.state.double_tap && self.waker.up(now);
                     if tapped || (self.aod && swiped) {
                         self.wake(now);
                     } else if self.aod {
