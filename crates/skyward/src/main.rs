@@ -725,13 +725,27 @@ fn wait_for_partition_nodes(slot: skyward_vab::Slot) {
     // kernel's own coldboot pass to be made, and are not made at all on
     // some; the names themselves the kernel knows as soon as it has the
     // devices, and says in each one's uevent file. Where the links are
-    // not there, ask the kernel instead of waiting the wait out.
-    while !ready && began.elapsed() < std::time::Duration::from_secs(10) {
+    // not there, ask the kernel instead of waiting the wait out: the
+    // partitions are mounted by their names in the phone's own table,
+    // which reads the devices wherever they are, and none of this wait
+    // has ever held a mount up. What it misses is said, with what was
+    // scanned, so the next run tells why.
+    let mut scanned = 0usize;
+    let mut sample = String::new();
+    while !ready && began.elapsed() < std::time::Duration::from_secs(2) {
         if let Ok(devices) = std::fs::read_dir("/sys/dev/block") {
-            ready = devices.flatten().any(|device| {
-                std::fs::read_to_string(device.path().join("uevent"))
-                    .is_ok_and(|uevent| uevent.lines().any(|line| line == expected))
-            });
+            for device in devices.flatten() {
+                scanned += 1;
+                if let Ok(uevent) = std::fs::read_to_string(device.path().join("uevent")) {
+                    if sample.is_empty() && !uevent.trim().is_empty() {
+                        sample = uevent.lines().next().unwrap_or("").to_string();
+                    }
+                    ready = uevent.lines().any(|line| line == expected);
+                    if ready {
+                        break;
+                    }
+                }
+            }
         }
         if ready {
             break;
@@ -739,9 +753,11 @@ fn wait_for_partition_nodes(slot: skyward_vab::Slot) {
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
     let _ = skyward_sys::kmsg(&format!(
-        "the partition names {} after {} ms",
+        "the partition names {} after {} ms, {} block devices scanned in sysfs{}",
         if ready { "are ready" } else { "did not appear" },
-        began.elapsed().as_millis()
+        began.elapsed().as_millis(),
+        scanned,
+        if ready || sample.is_empty() { String::new() } else { format!(", the first of which says {}", sample) }
     ));
 }
 
@@ -843,6 +859,14 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     if found.as_deref().is_ok_and(keys::serves_elements) {
         texts.push(
             r#"<manifest version="1.0" type="device"><hal format="aidl"><name>android.se.omapi</name><version>1</version><fqname>ISecureElementService/default</fqname></hal></manifest>"#.to_string(),
+        );
+    }
+    // The suspend control the weaver's transport takes its wake lock
+    // through, the same way: the phone describes it in a file of a shape
+    // the reader does not match, so the recovery says what it is itself.
+    if registering.iter().any(|name| name == skyward_programs::secure::SUSPEND) {
+        texts.push(
+            r#"<manifest version="1.0" type="device"><hal format="aidl"><name>android.system.suspend</name><version>1</version><fqname>ISystemSuspend/default</fqname></hal></manifest>"#.to_string(),
         );
     }
     // A program may register more than the recovery waits for, as the

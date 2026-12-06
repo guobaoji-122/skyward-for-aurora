@@ -24,6 +24,13 @@ const BOOT: (&str, &str) = ("android.hardware.boot", "IBootControl");
 /// secure element.
 const WEAVER: &str = "android.hardware.weaver.IWeaver/default";
 
+/// The kernel's suspend control, which the weaver's transport asks for a
+/// wake lock through before it sends anything to the secure element, and
+/// the program that serves it: where nobody serves the control, the
+/// transport sends nothing, and the weaver's slots stay unknown.
+const SUSPEND: &str = "android.system.suspend.ISystemSuspend/default";
+const SUSPEND_PROGRAM: &str = "system_suspend";
+
 /// The service of one secure element, by its package and its interface,
 /// and what the ones built into the phone are named after, as opposed to
 /// the SIM cards'.
@@ -309,6 +316,17 @@ pub fn programs(steps: &[Step]) -> Vec<&Started> {
 /// weaver itself.
 fn weaver(phone: &Phone) -> Result<Vec<Step>> {
     let mut out = Vec::new();
+    // The weaver's transport takes its wake lock through the suspend
+    // control before it sends, so the control is served before the weaver
+    // is started, as the phone's own init serves it.
+    if let Some(suspend) = named(phone, SUSPEND_PROGRAM)? {
+        out.push(Step::Start(Box::new(started(
+            phone,
+            suspend,
+            Ready::Service(SUSPEND.into()),
+            besides(phone, suspend, SUSPEND, |_| false),
+        ))));
+    }
     let program = behind(phone, "the weaver", WEAVER, |file| file.contains("weaver-service"))?;
     let file = file_name(program);
     let (_, through, driver) = WEAVERS.iter().find(|(ending, ..)| file.ends_with(ending)).with_context(|| format!("{} is a weaver of a make the recovery does not know", program.path))?;
