@@ -15,7 +15,6 @@ use skyward_sys::worker::{self, Teller};
 use std::fs;
 use std::net::Ipv4Addr;
 use std::os::fd::RawFd;
-use std::path::PathBuf;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command as Process, Stdio};
