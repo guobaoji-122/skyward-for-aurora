@@ -95,6 +95,12 @@ pub fn serves_elements(steps: &[Step]) -> bool {
     steps.contains(&Step::ServeElements)
 }
 
+/// Whether the recovery serves the suspend control among `steps`, whose
+/// wake locks the weaver's transport asks for as it starts.
+pub fn serves_suspend(steps: &[Step]) -> bool {
+    steps.contains(&Step::ServeSuspend)
+}
+
 /// How long a driver may take to have its node made once its module is
 /// loaded: it makes its device as it takes its chip up, and ueventd makes
 /// the node once the kernel has told it of the device.
@@ -140,6 +146,19 @@ pub fn start(steps: &[Step], modules: &[PathBuf]) -> Result<()> {
                     skyward_sys::kmsg(&format!("{e:#}; the steps after it go on"))?;
                 }
             }
+            // The weaver's transport waits for the control before it sends
+            // anything, and a transport kept waiting says nothing of why in
+            // the recovery's own log -- its asking shows in the phone's
+            // logcat alone, which a recovery does not keep. Where the
+            // control is not served, the recovery goes on all the same:
+            // the steps after it are told of, and the weaver's silence is
+            // the only sign.
+            Step::ServeSuspend => {
+                match crate::suspendserve::start() {
+                    Ok(()) => skyward_sys::kmsg(&format!("{} is served", crate::suspendserve::SERVICE))?,
+                    Err(e) => skyward_sys::kmsg(&format!("the suspend control is not served: {e:#}"))?,
+                }
+            }
             Step::ServeElements => {
                 match skyward_omapi::start() {
                     Ok(readers) => {
@@ -161,6 +180,10 @@ pub fn describe(steps: &[Step]) -> Vec<String> {
             Step::Start(program) => program,
             Step::Drive(driver) => {
                 lines.push(format!("load {}, which makes {}", driver.module, driver.node));
+                continue;
+            }
+            Step::ServeSuspend => {
+                lines.push(format!("serve {}", crate::suspendserve::SERVICE));
                 continue;
             }
             Step::ServeElements => {

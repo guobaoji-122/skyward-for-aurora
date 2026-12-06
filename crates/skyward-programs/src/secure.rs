@@ -24,19 +24,12 @@ const BOOT: (&str, &str) = ("android.hardware.boot", "IBootControl");
 /// secure element.
 const WEAVER: &str = "android.hardware.weaver.IWeaver/default";
 
-/// The kernel's suspend control, which the weaver's transport asks for a
-/// wake lock through before it sends anything to the secure element, and
-/// the program that serves it: where nobody serves the control, the
-/// transport sends nothing, and the weaver's slots stay unknown.
-pub const SUSPEND: &str = "android.system.suspend.ISystemSuspend/default";
-const SUSPEND_PROGRAM: &str = "system_suspend";
-
 /// The wrapper the keys' libraries are staged for, which points the
-/// linker at the installed system's own: the suspend control's program
-/// is of the installed system, and the recovery's own linker stops it
-/// where the control is not among the services of its own kind.
+/// linker at the installed system's own: the keys' programs are of the
+/// installed system, and the recovery's own linker stops them where the
+/// libraries they ask for are not among the ones of its own kind.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 const KEY_WRAPPER: &str = "/kmlibs/km.sh";
-const SUSPEND_FALLBACK: &str = "/mnt/system/system/bin/system_suspend";
 
 /// The service of one secure element, by its package and its interface,
 /// and what the ones built into the phone are named after, as opposed to
@@ -210,6 +203,11 @@ pub enum Step {
     /// Load the driver of the chip a secure element is in, and give the
     /// node it makes to whom the phone's own rules give it.
     Drive(Driver),
+    /// Serve the suspend control, whose wake locks the weaver's transport
+    /// asks for as it starts, and holds while it sends to the chip. A
+    /// recovery sleeps never, so the recovery serves a control of its own
+    /// whose locks hold nothing back.
+    ServeSuspend,
     /// Serve Android's secure element service, with a reader for each
     /// secure element whose own service has registered by then.
     ServeElements,
@@ -313,7 +311,7 @@ pub fn programs(steps: &[Step]) -> Vec<&Started> {
         .iter()
         .filter_map(|step| match step {
             Step::Start(started) => Some(started.as_ref()),
-            Step::Drive(_) | Step::ServeElements => None,
+            Step::Drive(_) | Step::ServeSuspend | Step::ServeElements => None,
         })
         .collect()
 }
@@ -323,30 +321,6 @@ pub fn programs(steps: &[Step]) -> Vec<&Started> {
 /// weaver itself.
 fn weaver(phone: &Phone) -> Result<Vec<Step>> {
     let mut out = Vec::new();
-    // The weaver's transport takes its wake lock through the suspend
-    // control before it sends, so the control is served before the weaver
-    // is started, as the phone's own init serves it. The phone's init
-    // defines the control in a script the recovery reads no programs
-    // from, so where no script names it, the program the installed
-    // system keeps is started through the keys' own wrapper, which
-    // points the linker at the installed system's libraries.
-    let suspend = match named(phone, SUSPEND_PROGRAM)? {
-        Some(program) => started(phone, program, Ready::Service(SUSPEND.into()), besides(phone, program, SUSPEND, |_| false)),
-        None => Started {
-            service: Service {
-                path: KEY_WRAPPER.to_string(),
-                args: vec![SUSPEND_FALLBACK.to_string()],
-                ready_service: Some(SUSPEND.to_string()),
-                user: Some("system".to_string()),
-                groups: vec!["system".to_string(), "wakelock".to_string()],
-                ..Service::default()
-            },
-            sockets: Vec::new(),
-            environment: Vec::new(),
-            anew: false,
-        },
-    };
-    out.push(Step::Start(Box::new(suspend)));
     let program = behind(phone, "the weaver", WEAVER, |file| file.contains("weaver-service"))?;
     let file = file_name(program);
     let (_, through, driver) = WEAVERS.iter().find(|(ending, ..)| file.ends_with(ending)).with_context(|| format!("{} is a weaver of a make the recovery does not know", program.path))?;
@@ -376,6 +350,11 @@ fn weaver(phone: &Phone) -> Result<Vec<Step>> {
                     out.push(Step::Start(Box::new(started)));
                 }
             }
+            // The weaver's transport waits for the suspend control before
+            // it sends anything, so the control is served here, before the
+            // weaver is started: the recovery's own control, whose locks
+            // hold nothing back.
+            out.push(Step::ServeSuspend);
             out.push(Step::ServeElements);
         }
     }

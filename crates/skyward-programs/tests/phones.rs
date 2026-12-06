@@ -49,6 +49,7 @@ fn names(steps: &[Step]) -> Vec<&str> {
         .map(|step| match step {
             Step::Start(started) => started.service.path.rsplit('/').next().unwrap(),
             Step::Drive(driver) => driver.module,
+            Step::ServeSuspend => "(the suspend control)",
             Step::ServeElements => "(the secure element service)",
         })
         .collect()
@@ -246,6 +247,7 @@ fn nezha_s_other_builds_reach_their_weaver_s_secure_element_through_the_secure_e
                 "android.hardware.security.onekeymint-service-qti",
                 "android.hardware.gatekeeper-rust-service-qti",
                 "android.hardware.secure_element-service.qti",
+                "(the suspend control)",
                 "(the secure element service)",
                 "android.hardware.weaver-service.thales",
                 "android.hardware.boot-service.qti",

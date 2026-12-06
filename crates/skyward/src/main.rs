@@ -40,6 +40,7 @@ mod secure;
 mod services;
 #[cfg(target_os = "android")]
 mod settings;
+mod suspendserve;
 #[cfg(target_os = "android")]
 mod systems;
 #[cfg(target_os = "android")]
@@ -843,6 +844,12 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     if found.as_deref().is_ok_and(keys::serves_elements) {
         registering.push(skyward_omapi::SERVICE.to_string());
     }
+    // The suspend control the weaver's transport takes its wake lock
+    // through is served by the recovery itself, so the directory is told
+    // of it the same way.
+    if found.as_deref().is_ok_and(keys::serves_suspend) {
+        registering.push(crate::suspendserve::SERVICE.to_string());
+    }
     registering.extend(cfg.wlan.iter().map(|w| w.service.clone()));
     let files: Vec<String> = services.iter().filter_map(|s| s.description.clone()).collect();
     let mut texts: Vec<String> = services.iter().filter_map(|s| s.description_text.clone()).collect();
@@ -858,7 +865,7 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     // The suspend control the weaver's transport takes its wake lock
     // through, the same way: the phone describes it in a file of a shape
     // the reader does not match, so the recovery says what it is itself.
-    if registering.iter().any(|name| name == skyward_programs::secure::SUSPEND) {
+    if found.as_deref().is_ok_and(keys::serves_suspend) {
         texts.push(
             r#"<manifest version="1.0" type="device"><hal format="aidl"><name>android.system.suspend</name><version>1</version><fqname>ISystemSuspend/default</fqname></hal></manifest>"#.to_string(),
         );
