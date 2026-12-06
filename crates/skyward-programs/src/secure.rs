@@ -28,7 +28,7 @@ const WEAVER: &str = "android.hardware.weaver.IWeaver/default";
 /// wake lock through before it sends anything to the secure element, and
 /// the program that serves it: where nobody serves the control, the
 /// transport sends nothing, and the weaver's slots stay unknown.
-const SUSPEND: &str = "android.system.suspend.ISystemSuspend/default";
+pub const SUSPEND: &str = "android.system.suspend.ISystemSuspend/default";
 const SUSPEND_PROGRAM: &str = "system_suspend";
 
 /// The service of one secure element, by its package and its interface,
