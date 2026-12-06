@@ -10,9 +10,14 @@ impl App {
 
     /// The backlight at `now`: off, or this share of the brightness at the
     /// slider's top, which holds as the content goes dark after the panel
-    /// is told to go off.
+    /// is told to go off. The clock showing on the dark panel takes a
+    /// light of its own, a share of the brightness and no darker than the
+    /// panel's least.
     pub fn panel(&self, now: u64) -> Option<f32> {
         if !self.display_on {
+            if self.aod && self.curtain.level(now) <= 0.0 {
+                return Some((self.state.brightness * AOD_SHARE).max(MIN_BRIGHTNESS));
+            }
             return self.darkening.filter(|_| self.curtain.level(now) > 0.0);
         }
         let (full, level) = (self.state.brightness, self.bright.level(now));
@@ -27,8 +32,11 @@ impl App {
     }
 
     /// Light the panel, as if just touched: the content comes up from as
-    /// dark as it is.
+    /// dark as it is. The clock showing on the dark panel goes with it.
     pub(super) fn wake(&mut self, now: u64) {
+        self.aod = false;
+        self.aod_drag = None;
+        self.swipe = None;
         if !self.display_on {
             self.display_on = true;
             self.dirty = true;
@@ -98,6 +106,12 @@ impl App {
         self.curtain.set(false, now);
         self.display_on = false;
         self.bright = full_brightness();
+        // The settings keeping the clock on leave it showing on the dark
+        // panel, at its own low light.
+        self.aod = self.state.always_on;
+        self.aod_drag = None;
+        self.swipe = None;
+        self.waker.reset();
         match std::mem::replace(&mut self.drag, Drag::Idle) {
             Drag::Confirm { .. } => {
                 self.state.confirm = 0.0;
@@ -252,11 +266,67 @@ mod tests {
         assert!(!app.display_on());
         assert_eq!(app.panel(OFF), Some(dim_level(SLIDER_START)), "the content goes dark under the dim backlight");
         app.tick(OFF + 365);
-        assert_eq!(app.panel(OFF + 365), None);
-        assert_eq!(app.deadline(OFF + 365), None, "nothing to wait for on a dark panel");
+        // The settings keep the clock on: the dark panel stands at its low
+        // light, showing it.
+        assert_eq!(app.panel(OFF + 365), Some(aod_light()), "the clock's light holds the panel up");
+        assert_eq!(app.deadline(OFF + 365), None, "nothing to wait for but the clock's second");
+    }
+
+    /// The light the clock shows the dark panel at, with the slider where
+    /// the settings start it.
+    fn aod_light() -> f32 {
+        (SLIDER_START * AOD_SHARE).max(MIN_BRIGHTNESS)
     }
 
     #[test]
+    /// The double tap the settings ask for lights the dark panel: two
+    /// taps, quick and near one another, and the panel is up.
+    #[test]
+    fn a_double_tap_lights_the_dark_panel() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        press(&mut app, Key::Power, 0);
+        assert!(!app.display_on());
+        // One tap alone leaves it dark, and a tap too long held is no tap.
+        assert!(app.touch(Touch::Down(100.0, 100.0), &f, 1000).is_empty());
+        assert!(app.touch(Touch::Up, &f, 1100).is_empty());
+        assert!(!app.display_on(), "one tap wakes nothing");
+        assert!(app.touch(Touch::Down(100.0, 100.0), &f, 5000).is_empty());
+        assert!(app.touch(Touch::Up, &f, 5600).is_empty(), "held past a tap's time");
+        assert!(!app.display_on(), "a long press wakes nothing");
+        // Two quick taps near one another wake it.
+        assert!(app.touch(Touch::Down(100.0, 100.0), &f, 7000).is_empty());
+        assert!(app.touch(Touch::Up, &f, 7100).is_empty());
+        assert!(app.touch(Touch::Down(140.0, 120.0), &f, 7300).is_empty());
+        assert!(app.touch(Touch::Up, &f, 7400).is_empty());
+        assert!(app.display_on(), "the second tap lights the panel");
+    }
+
+    /// The clock the settings keep on the dark panel is taken up by a
+    /// swipe: the clock rises with the finger, and a long enough swipe
+    /// lights the panel whole.
+    #[test]
+    fn a_swipe_takes_the_clock_up_and_lights_the_panel() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.tick(0);
+        press(&mut app, Key::Power, 0);
+        app.tick(365);
+        assert!(app.panel(365).is_some(), "the clock shows on the dark panel");
+        let up = 64.0 * PPD;
+        // A swipe that falls short lets the clock fall back, and the
+        // panel stays dark.
+        assert!(app.touch(Touch::Down(200.0, 1000.0), &f, 1000).is_empty());
+        assert!(app.touch(Touch::Move(200.0, 1000.0 - up / 2.0), &f, 1100).is_empty());
+        assert!(app.touch(Touch::Up, &f, 1200).is_empty());
+        assert!(!app.display_on(), "a short swipe wakes nothing");
+        // A swipe the clock's whole way up lights the panel.
+        assert!(app.touch(Touch::Down(200.0, 1000.0), &f, 3000).is_empty());
+        assert!(app.touch(Touch::Move(200.0, 1000.0 - up - 10.0), &f, 3100).is_empty());
+        assert!(app.touch(Touch::Up, &f, 3200).is_empty());
+        assert!(app.display_on(), "the swipe past its mark lights the panel");
+    }
+
     fn time_before_the_first_tick_does_not_count_as_idle() {
         let mut app = App::new(Screen::Home, W, H, PPD);
         // The UI started long after boot; the idle clock begins at the
@@ -297,6 +367,8 @@ mod tests {
     fn a_touch_on_the_dark_panel_lights_nothing() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.double_tap = false;
+        app.state.always_on = false;
         let (x, y) = spot(&mut app, &f, &i, Action::Open(Screen::Settings));
         press(&mut app, Key::Power, 0);
         assert!(app.touch(Touch::Down(x, y), &f, 100).is_empty());
@@ -317,7 +389,7 @@ mod tests {
         app.tick(0);
         app.tick(OFF);
         app.tick(OFF + 365);
-        assert_eq!(app.panel(OFF + 365), None);
+        assert_eq!(app.panel(OFF + 365), Some(aod_light()), "the clock holds the dark panel at its light");
         let pulled = OFF + 1000;
         app.plugged(pulled, false);
         assert!(app.display_on(), "the cable coming out lights the panel");
@@ -340,7 +412,7 @@ mod tests {
         app.tick(0);
         press(&mut app, Key::Power, 0);
         app.tick(365);
-        assert_eq!(app.panel(365), None);
+        assert_eq!(app.panel(365), Some(aod_light()), "the clock holds the dark panel at its light");
         let plugged = 1000;
         app.plugged(plugged, true);
         assert!(app.display_on() && app.charge_shown(), "the charging screen lights the panel");
@@ -351,7 +423,7 @@ mod tests {
         assert!(!app.display_on(), "then the panel goes dark again");
         assert!(app.panel(plugged + CHARGE_MS + 100).is_some(), "as the charging screen goes dark");
         app.tick(plugged + CHARGE_MS + 365);
-        assert_eq!(app.panel(plugged + CHARGE_MS + 365), None);
+        assert_eq!(app.panel(plugged + CHARGE_MS + 365), Some(aod_light()), "the clock shows again the charging screen is gone");
         assert!(app.charging.is_none(), "and goes with it");
     }
 
@@ -418,7 +490,7 @@ mod tests {
         assert_eq!(app.deadline(1000), Some(0), "a frame at a time");
         assert_eq!(app.panel(1300), Some(SLIDER_START));
         app.tick(1365);
-        assert_eq!(app.panel(1365), None, "then the panel goes off");
+        assert_eq!(app.panel(1365), Some(aod_light()), "then the content is gone, and the clock's light is what holds");
         assert_eq!(app.deadline(1365), None);
     }
 

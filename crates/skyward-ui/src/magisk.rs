@@ -139,11 +139,22 @@ pub fn screen(cx: &Ctx) -> Frame {
         }
         Some(Ok(modules)) => {
             for (i, module) in modules.iter().enumerate() {
-                let sub = if module.description.is_empty() {
-                    format!("{} · {}", module.version, module.author)
+                // A module's own telling of itself runs as long as it
+                // pleases: the row keeps its first line, and no more of it
+                // than fits a row, for the row is not the place to read a
+                // module by.
+                let told = if module.description.is_empty() {
+                    module.author.as_str()
                 } else {
-                    format!("{} · {}", module.version, module.description)
+                    module.description.as_str()
                 };
+                let told = told.lines().next().unwrap_or("").trim();
+                let told = if told.chars().count() > 40 {
+                    format!("{}…", told.chars().take(40).collect::<String>())
+                } else {
+                    told.to_owned()
+                };
+                let sub = format!("{} · {}", module.version, told);
                 let row = Row::new(&module.name)
                     .subtitle(&sub)
                     .trail(Trail::Switch(module.enabled));

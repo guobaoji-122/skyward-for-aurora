@@ -70,6 +70,7 @@ const ON_SYSTEM: [&str; 3] = ["/mnt/system/system/lib64/bootstrap", "/mnt/system
 fn program(path: &str, libraries: &[&str], user: &str, groups: &[&str]) -> Service {
     Service {
         path: path.into(),
+        alternates: None,
         args: Vec::new(),
         libraries: strings(libraries),
         oneshot: false,
@@ -77,10 +78,14 @@ fn program(path: &str, libraries: &[&str], user: &str, groups: &[&str]) -> Servi
         ready_service: None,
         registers: Vec::new(),
         ready_hardware_service: None,
+        description: None,
+        description_text: None,
         when: None,
         user: Some(user.into()),
         groups: strings(groups),
         capabilities: Vec::new(),
+        optional: false,
+        sockets: Vec::new(),
     }
 }
 

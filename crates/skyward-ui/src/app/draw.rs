@@ -163,8 +163,15 @@ impl App {
 
     /// Draw what the panel shows now: the page, the charging screen over it
     /// while a cable has just gone in, both as dark as the content stands
-    /// as the panel goes off or comes up.
+    /// as the panel goes off or comes up. The dark panel shows the clock
+    /// the settings keep on, alone, as the finger dragging it up takes it
+    /// with it.
     pub fn compose(&mut self, out: &mut Canvas, f: &Fonts, info: &DeviceInfo, clock: &str, now: u64) {
+        if !self.display_on && self.aod {
+            let drag = self.aod_drag;
+            self.compose_aod(out, f, info, clock, drag);
+            return;
+        }
         let charge = self.charging.as_ref().map_or(0.0, |c| c.shown.level(now));
         if charge < 1.0 {
             self.compose_page(out, f, info, clock, now);

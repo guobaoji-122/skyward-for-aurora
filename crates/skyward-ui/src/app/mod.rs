@@ -6,6 +6,7 @@ use crate::canvas::{Canvas, Run};
 use crate::tr;
 use crate::charge;
 use crate::color::Rgba;
+use crate::doubletap;
 use crate::editor::{self, Editor};
 use crate::files::{self, FileType};
 use crate::fling::{Fling, Tracker};
@@ -824,6 +825,10 @@ const DIM_DROP: f32 = 0.04;
 const DIM_CEILING: f32 = 0.05;
 /// The lowest brightness the slider sets.
 const MIN_BRIGHTNESS: f32 = 0.02;
+/// The light the clock showing on the dark panel takes, as a share of the
+/// brightness the slider sets: low, but a step above the panel's least,
+/// so the clock stands out from a panel that is truly off.
+const AOD_SHARE: f32 = 0.06;
 /// How much of a slider's span a volume key moves it.
 const SLIDER_STEP: f32 = 0.1;
 /// Where both sliders start: one step of the keys from their left end.
@@ -1235,6 +1240,17 @@ pub struct App {
     /// off, under the backlight held then, and comes up as the panel lights.
     curtain: Fade,
     darkening: Option<f32>,
+    /// The clock showing on the dark panel, from the screen going off
+    /// while the settings keep it on, until the panel wakes again.
+    aod: bool,
+    /// How far a finger on the dark panel has dragged the clock up, in
+    /// pixels, while the panel is dark and the clock shows.
+    aod_drag: Option<f32>,
+    /// Where a finger on the dark panel came down and stands, for the
+    /// swipe up that wakes the clock's panel.
+    swipe: Option<(f32, f32)>,
+    /// The double tap that wakes the dark panel, as the settings ask.
+    waker: doubletap::DoubleTap,
     /// The charging screen, from when a cable goes in until it has gone,
     /// with the level and what the charger does drawn for it, and the
     /// screen it is drawn on while it comes or goes over the page.
@@ -1327,6 +1343,10 @@ impl App {
             bright: full_brightness(),
             curtain: Fade::shown(BRIGHTEN, DARKEN),
             darkening: None,
+            aod: false,
+            aod_drag: None,
+            swipe: None,
+            waker: doubletap::DoubleTap::new(),
             charging: None,
             charge_art: None,
             charge_canvas: None,
@@ -1446,6 +1466,13 @@ impl App {
     /// deadline goes away.
     pub fn tick(&mut self, now: u64) -> Vec<Effect> {
         let mut fx = Vec::new();
+        // The clock on the dark panel turns as its minute does, and its
+        // place drifts with it, so it is drawn again as each second goes.
+        if self.aod && !self.display_on {
+            self.dirty = true;
+        }
+        // A first tap too old to be paired waits no longer for its twin.
+        self.waker.expire(now);
         // The key waiting for its partner in a screenshot, left alone long
         // enough, does what it does alone.
         if self.chord.is_some_and(|(_, at)| now >= at + CHORD_MS) {

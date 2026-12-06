@@ -6,8 +6,42 @@ use super::*;
 impl App {
     pub fn touch(&mut self, ev: Touch, f: &Fonts, now: u64) -> Vec<Effect> {
         // A finger on the dark panel lights nothing, as on the phone's own
-        // system, where the power key lights it.
+        // system, where the power key lights it -- but the settings asking
+        // for a double tap, or the clock showing on it, let the dark panel
+        // take a second tap or a swipe up for its waking.
         if !self.display_on {
+            let waking = self.aod || self.state.double_tap;
+            if !waking {
+                return Vec::new();
+            }
+            let m = self.theme().m;
+            let slop = m.dp(doubletap::TAP_SLOP_DP);
+            match ev {
+                Touch::Down(x, y) => {
+                    self.waker.down(x, y, now);
+                    self.swipe = Some((y, y));
+                }
+                Touch::Move(x, y) => {
+                    self.waker.move_to(x, y, slop);
+                    if let Some((down, _)) = self.swipe {
+                        self.swipe = Some((down, y));
+                        if self.aod && down - y > 0.0 {
+                            self.aod_drag = Some(down - y);
+                            self.dirty = true;
+                        }
+                    }
+                }
+                Touch::Up => {
+                    let swiped = self.swipe.take().is_some_and(|(down, up)| down - up >= m.dp(64.0));
+                    let tapped = self.waker.up(now);
+                    if tapped || (self.aod && swiped) {
+                        self.wake(now);
+                    } else if self.aod {
+                        self.aod_drag = None;
+                        self.dirty = true;
+                    }
+                }
+            }
             return Vec::new();
         }
         // A finger on the charging screen sends it away for the page, and

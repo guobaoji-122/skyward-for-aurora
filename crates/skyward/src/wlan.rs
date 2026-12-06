@@ -15,6 +15,7 @@ use skyward_sys::worker::{self, Teller};
 use std::fs;
 use std::net::Ipv4Addr;
 use std::os::fd::RawFd;
+use std::path::PathBuf;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command as Process, Stdio};
@@ -823,9 +824,25 @@ fn place(file: &Firmware) -> Result<()> {
     let bytes = match &file.partition {
         None => held(Path::new(&file.path)).with_context(|| format!("read {}", file.path))?,
         Some(partition) => {
+            let device = Path::new(skyward_block::BY_NAME).join(partition);
             let at = Path::new(PARTITIONS).join(partition);
             fs::create_dir_all(&at).with_context(|| format!("make {}", at.display()))?;
-            skyward_block::mount::mount_ro(&Path::new(skyward_block::BY_NAME).join(partition), &at)?;
+            // A partition already mounted for its own uses, as the phone's
+            // persist is, refuses a second mount of it: the files are then
+            // read through a bind of the mount standing, which an unmount
+            // of the bind leaves standing.
+            let bound = match skyward_block::mount::mount_ro(&device, &at) {
+                Ok(_) => None,
+                Err(e) if busy(&e) => match standing(&device) {
+                    Some(from) => {
+                        skyward_block::mount::bind(&from, &at)
+                            .with_context(|| format!("bind {} at {}, standing at {}", device.display(), at.display(), from.display()))?;
+                        Some(from)
+                    }
+                    None => return Err(e).with_context(|| format!("{} is mounted nowhere to bind", device.display())),
+                },
+                Err(e) => return Err(e),
+            };
             let mut read = held(&at.join(&file.path));
             if matches!(read, Ok(None)) {
                 for alternative in &file.alternatives {
@@ -836,6 +853,7 @@ fn place(file: &Firmware) -> Result<()> {
                 }
             }
             skyward_block::mount::umount(&at)?;
+            drop(bound);
             match read {
                 Ok(bytes) => bytes,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -850,6 +868,28 @@ fn place(file: &Firmware) -> Result<()> {
         Some(bytes) => fs::write(&to, bytes).with_context(|| format!("write {}", to.display())),
         None => skyward_sys::kmsg(&format!("the phone has no {}, and the driver starts without it", file.path)),
     }
+}
+
+/// Whether the refusal to mount was the device's already being mounted,
+/// which a bind of the mount standing answers, rather than the device's
+/// holding nothing.
+fn busy(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.downcast_ref::<std::io::Error>().is_some_and(|io| io.raw_os_error() == Some(libc::EBUSY)))
+}
+
+/// Where a device stands mounted now, as the kernel's table tells: the
+/// first folder it is mounted at, if it is mounted at all.
+fn standing(device: &Path) -> Option<PathBuf> {
+    let table = fs::read_to_string("/proc/mounts").ok()?;
+    let want = device.to_string_lossy().into_owned();
+    for line in table.lines() {
+        let mut fields = line.split_whitespace();
+        if fields.next() != Some(want.as_str()) {
+            continue;
+        }
+        return fields.next().map(|at| PathBuf::from(at.replace("\\040", " ").replace("\\011", "\t")));
+    }
+    None
 }
 
 /// Start the supplicant on the interface, and wait for its control socket.
