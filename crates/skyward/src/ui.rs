@@ -268,9 +268,42 @@ fn plug(app: &mut App, was: &Option<skyward_info::Battery>, is: &Option<skyward_
     let plugged = |b: &Option<skyward_info::Battery>| b.as_ref().is_some_and(|b| b.plugged);
     if plugged(was) != plugged(is) {
         skyward_sys::kmsg(if plugged(is) { "a charger or a computer powers the phone" } else { "the phone runs on its battery" })?;
+        if plugged(is) {
+            // A charger come in negotiates its power over again, so the
+            // limits are let go of once more.
+            unleash_charging();
+        }
         app.plugged(now, plugged(is));
     }
     Ok(())
+}
+
+/// Let the charger charge as fast as it will: the limits the stock system
+/// keeps against the battery and the charger are taken off, so a charger
+/// that negotiates its power with the phone puts in what it agreed to.
+/// Where the phone tells of no such limits, nothing is written; none of
+/// this keeps a charger from charging as it would have.
+fn unleash_charging() {
+    let limits: [(&str, &str); 4] = [
+        ("/sys/class/qcom-battery/restrict_chg", "0"),
+        ("/sys/class/qcom-battery/restrict_cur", "0"),
+        ("/sys/class/qcom-battery/input_suspend", "0"),
+        ("/sys/class/power_supply/battery/charge_control_limit", "0"),
+    ];
+    for (path, freed) in limits {
+        match std::fs::read_to_string(path) {
+            Ok(held) if held.trim() == freed => {}
+            Ok(_) => {
+                if let Err(e) = std::fs::write(path, freed) {
+                    let _ = skyward_sys::kmsg(&format!("the charger's limit at {path} stayed: {e}"));
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                let _ = skyward_sys::kmsg(&format!("the charger's limit at {path} could not be read: {e}"));
+            }
+        }
+    }
 }
 
 /// The phone's readings that could not be taken, and why the log was last
@@ -1282,6 +1315,9 @@ impl<'a> Pages<'a> {
         let control = Control::open()?;
         let haptics = cfg.haptics.as_ref().map(Haptics::open).transpose()?;
         let backlight = Backlight::open()?;
+        // A charger already come in is let charge as fast as it will; a
+        // charger coming in later is let go at its plugging in.
+        unleash_charging();
         let first = match &request.work {
             Work::Fastboot => Screen::Fastboot,
             Work::PromptWipeData => Screen::CantStart,

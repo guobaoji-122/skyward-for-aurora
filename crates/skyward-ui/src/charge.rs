@@ -38,7 +38,8 @@ const CELL: usize = 16;
 /// The level: the weight of the screens' face its digits are set in, their
 /// size and the percent sign's in dp, and where their middle sits, as a
 /// share of the screen's height from its top. Under them, what the charger
-/// does, at this size, this far below the digits.
+/// does, at this size, this far below the digits. Under that, what power
+/// the charger puts in, at this size, this far below the line.
 const DIGITS_WEIGHT: f32 = 300.0;
 const DIGITS_DP: f32 = 88.0;
 const PERCENT_DP: f32 = 30.0;
@@ -46,6 +47,8 @@ const PERCENT_GAP_DP: f32 = 4.0;
 const DIGITS_AT: f32 = 0.36;
 const LINE_DP: f32 = 15.0;
 const LINE_GAP_DP: f32 = 30.0;
+const POWER_DP: f32 = 14.0;
+const POWER_GAP_DP: f32 = 10.0;
 
 const BLACK: Rgba = Rgba::rgb(0, 0, 0);
 const INK: Rgba = Rgba::rgb(255, 255, 255);
@@ -59,21 +62,34 @@ fn doing(l: Lang, b: &Battery) -> &'static str {
     }
 }
 
+/// What power the charger puts in, as the charger and the battery tell
+/// it: `22.1W · 9.0V 2.4A`. None where either is not told.
+fn power_line(b: &Battery) -> Option<String> {
+    let w = b.power()?;
+    let (v, a) = (b.voltage? as f32 / 1e6, b.current? as f32 / 1e6);
+    Some(format!("{:.1}W · {:.1}V {:.1}A", w, v, a.abs()))
+}
+
 /// The level and what the charger does, drawn once for as long as they
 /// hold.
 pub struct Art {
-    shows: (u8, &'static str),
+    shows: (u8, &'static str, Option<i32>),
     digits: Sprite,
     percent: Sprite,
     line: Sprite,
+    power: Option<Sprite>,
 }
 
 impl Art {
     pub fn new(f: &Fonts, m: &Metrics, l: Lang, b: &Battery) -> anyhow::Result<Art> {
         let face = f.face(DIGITS_WEIGHT)?;
         let (w, h) = (m.w as f32, m.h as f32);
-        let (dpx, ppx, lpx) = (m.dp(DIGITS_DP), m.dp(PERCENT_DP), m.dp(LINE_DP));
+        let (dpx, ppx, lpx, wpx) = (m.dp(DIGITS_DP), m.dp(PERCENT_DP), m.dp(LINE_DP), m.dp(POWER_DP));
         let (digits, line) = (b.level.to_string(), doing(l, b));
+        let power = power_line(b);
+        // The power swings as the charger eases and fills, so the art is
+        // drawn anew only as the whole watts step.
+        let shown_power = b.power().map(|w| w.round() as i32);
         let probe = Canvas::new(1, 1);
         let (dw, pw, gap) = (probe.text_width(&face, &digits, dpx), probe.text_width(&face, "%", ppx), m.dp(PERCENT_GAP_DP));
         let x = (w - dw - gap - pw) / 2.0;
@@ -95,12 +111,22 @@ impl Art {
         let line_art = Sprite::capture(lx - pad, cy - lpx, (lw + 2.0 * pad) as u32, (lpx * 2.0) as u32, |c, ox, oy| {
             c.text_vc(&f.body, line, lx + ox, cy + oy, lpx, INK, None);
         });
-        Ok(Art { shows: (b.level, line), digits: digits_art, percent, line: line_art })
+        let power_art = match &power {
+            Some(text) => {
+                let pw = probe.text_width(&f.body, text, wpx);
+                let (cx, py) = ((w - pw) / 2.0, cy + lpx + m.dp(POWER_GAP_DP) + wpx / 2.0);
+                Some(Sprite::capture(cx - pad, py - wpx, (pw + 2.0 * pad) as u32, (wpx * 2.0) as u32, |c, ox, oy| {
+                    c.text_vc(&f.body, text, cx + ox, py + oy, wpx, LINE_INK, None);
+                }))
+            }
+            None => None,
+        };
+        Ok(Art { shows: (b.level, line, shown_power), digits: digits_art, percent, line: line_art, power: power_art })
     }
 
     /// Whether the art shows `b` as it stands, in `l`.
     pub fn shows(&self, l: Lang, b: &Battery) -> bool {
-        self.shows == (b.level, doing(l, b))
+        self.shows == (b.level, doing(l, b), b.power().map(|w| w.round() as i32))
     }
 }
 
@@ -113,6 +139,9 @@ pub fn draw(out: &mut Canvas, art: &Art, m: &Metrics, level: u8, ms: u64, dither
     art.digits.draw(out, 0.0, 0.0, INK, 1.0);
     art.percent.draw(out, 0.0, 0.0, INK, 1.0);
     art.line.draw(out, 0.0, 0.0, LINE_INK, 1.0);
+    if let Some(power) = &art.power {
+        power.draw(out, 0.0, 0.0, LINE_INK, 1.0);
+    }
 }
 
 fn smooth(x: f32) -> f32 {

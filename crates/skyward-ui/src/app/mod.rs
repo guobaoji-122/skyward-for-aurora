@@ -37,6 +37,7 @@ use skyward_vab::{BootSlots, Hold, Slot, SnapshotState, Standing};
 
 mod act;
 mod aurora;
+mod auto;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Asking {
@@ -1236,6 +1237,9 @@ pub struct App {
     /// The panel at full brightness, or easing to the dim level it takes
     /// shortly before going off.
     bright: Fade,
+    /// The room the phone stands in, read once in a while, as the
+    /// automatic brightness keeps the panel to it.
+    auto: auto::AutoLight,
     /// The screen's content against black: it goes dark as the panel goes
     /// off, under the backlight held then, and comes up as the panel lights.
     curtain: Fade,
@@ -1341,6 +1345,7 @@ impl App {
             active: None,
             woke_at: None,
             bright: full_brightness(),
+            auto: auto::AutoLight::default(),
             curtain: Fade::shown(BRIGHTEN, DARKEN),
             darkening: None,
             aod: false,
@@ -1466,6 +1471,12 @@ impl App {
     /// deadline goes away.
     pub fn tick(&mut self, now: u64) -> Vec<Effect> {
         let mut fx = Vec::new();
+        // The room the phone stands in is read once in a while, for the
+        // automatic brightness to keep the panel to; a page left untouched
+        // long enough settles the panel to a low light.
+        let (unix, zone) = (self.state.now, self.state.zone().clone());
+        self.auto.read(now, &zone, unix);
+        self.auto.settle(now, self.active);
         // The clock on the dark panel turns as its minute does, and its
         // place drifts with it, so it is drawn again as each second goes.
         if self.aod && !self.display_on {

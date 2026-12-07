@@ -80,6 +80,7 @@ impl App {
                     Switch::FileTransfer => &mut self.state.file_transfer,
                     Switch::Compress => &mut self.state.compress,
                     Switch::DoubleTap => &mut self.state.double_tap,
+                    Switch::AutoBrightness => &mut self.state.auto_brightness,
                     Switch::LocalSend => unreachable!("the LocalSend switch is turned in its own page"),
                     Switch::AlwaysOn => &mut self.state.always_on,
                     Switch::Verify => &mut self.state.verify,

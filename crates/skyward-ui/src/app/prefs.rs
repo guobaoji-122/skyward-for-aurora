@@ -16,6 +16,8 @@ pub enum Slider {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Switch {    AlwaysOn,
     DoubleTap,
+    /// The panel keeps the light of the room by itself.
+    AutoBrightness,
     LocalSend,
 
     Vibrate,
@@ -409,6 +411,7 @@ mod tests {
     fn the_file_transfer_switch_has_the_runtime_follow_it() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Settings, W, H, PPD);
+        app.state.auto_brightness = false;
         assert!(app.state.file_transfer, "on until turned off");
         let (_, y) = spot(&mut app, &f, &i, Action::Toggle(Switch::FileTransfer));
         if y > H as f32 * 0.9 {
@@ -425,6 +428,7 @@ mod tests {
     fn theme_previews_switch_the_theme() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Settings, W, H, PPD);
+        app.state.auto_brightness = false;
         tap(&mut app, &f, &i, Action::Theme { dark: true });
         assert!(app.state.dark);
         assert!(app.theme().dark);
@@ -436,6 +440,7 @@ mod tests {
     fn dragging_the_track_sets_brightness() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Settings, W, H, PPD);
+        app.state.auto_brightness = false;
         let track = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Slider(Slider::Brightness)).unwrap().rect;
         let y = track.centre().1 - app.top().1;
         assert!(app.touch(Touch::Down(track.x + track.w * 0.25, y), &f, 0).is_empty());
@@ -450,6 +455,7 @@ mod tests {
     fn the_strength_slider_taps_the_motor_as_strongly_as_it_is_let_go() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Settings, W, H, PPD);
+        app.state.auto_brightness = false;
         let track = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Slider(Slider::Vibration)).unwrap().rect;
         let y = track.centre().1 - app.top().1;
         assert!(app.touch(Touch::Down(track.x + track.w * 0.25, y), &f, 0).is_empty());
@@ -511,6 +517,7 @@ mod tests {
     fn with_no_language_chosen_a_start_speaks_the_system_s_or_else_the_one_last_spoken() {
         let spoke_english = Settings { spoken: Some("en".into()), ..Settings::default() };
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.auto_brightness = false;
         app.take_settings(Some(&spoke_english), Some(Lang::Hant));
         assert_eq!(app.state.lang, Lang::Hant, "the one the system names");
         let mut fastboot = App::new(Screen::Fastboot, W, H, PPD);
@@ -540,6 +547,7 @@ mod tests {
     fn logs_are_exported_as_ticked_where_they_can_go() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Logs, W, H, PPD);
+        app.state.auto_brightness = false;
         let both = Effect::ExportLogs { recovery: true, kernel: true, storage: false };
         assert_eq!(tap(&mut app, &f, &i, Action::ExportLogs), vec![both], "both, to the temporary folder, at first");
         tap(&mut app, &f, &i, Action::LogPart(0));
@@ -571,6 +579,7 @@ mod tests {
     fn a_time_zone_chosen_from_its_part_of_the_world_is_the_one_kept() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Settings, W, H, PPD);
+        app.state.auto_brightness = false;
         app.set_now(WINTER);
         tap(&mut app, &f, &i, Action::Open(Screen::TimeZone));
         assert_eq!(app.state.time_zone, zone("Asia/Shanghai"), "China until another is chosen");
@@ -588,6 +597,7 @@ mod tests {
     fn the_system_s_time_zone_is_followed_until_another_is_chosen() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::TimeZone, W, H, PPD);
+        app.state.auto_brightness = false;
         app.set_now(SUMMER);
         app.set_system_zone("Europe/Rome").unwrap();
         assert_eq!(app.state.zone_listed(), Some(zone("Europe/Berlin")), "Rome keeps Central European Time");
@@ -610,6 +620,7 @@ mod tests {
     #[test]
     fn a_zone_of_the_system_s_that_is_not_listed_is_kept_under_its_own_name() {
         let mut app = App::new(Screen::TimeZone, W, H, PPD);
+        app.state.auto_brightness = false;
         app.set_system_zone("Asia/Kabul").unwrap();
         assert_eq!((app.state.zone_listed(), app.state.zone_name()), (None, "Asia/Kabul"));
         assert_eq!(fmt::utc_offset(SUMMER, app.state.zone()), "UTC+04:30");
@@ -625,6 +636,7 @@ mod tests {
         for now in [WINTER, SUMMER] {
             for region in Region::ALL {
                 let mut app = App::new(Screen::TimeZones(region), W, H, PPD);
+        app.state.auto_brightness = false;
                 app.set_now(now);
                 let zones: Vec<usize> = app.frame(&f, &i).hits.iter().map(|h| match h.action {
                     Action::TimeZone(at) => at,
@@ -642,6 +654,7 @@ mod tests {
     fn the_time_zone_pages_are_drawn_again_when_a_zone_s_clocks_change() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::TimeZones(Region::EuropeAfrica), W, H, PPD);
+        app.state.auto_brightness = false;
         // 2026-03-29 00:59 UTC, a minute before Europe's clocks go forward.
         let before = 1_774_745_940;
         app.set_now(before);

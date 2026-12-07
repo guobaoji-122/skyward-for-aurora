@@ -16,6 +16,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const CPU: &str = "/sys/devices/system/cpu";
 const POWER_SUPPLY: &str = "/sys/class/power_supply";
+const IIO_DEVICES: &str = "/sys/bus/iio/devices";
 const SYS_BLOCK: &str = "/sys/class/block";
 
 /// What the recovery shows about the device. A source that may legitimately
@@ -117,6 +118,9 @@ pub struct Battery {
     pub full: Option<u64>,
     /// Voltage in µV.
     pub voltage: Option<u64>,
+    /// Current in µA, negative while the battery charges: the charger
+    /// puts `−980000` in for 980 mA going in.
+    pub current: Option<i64>,
     /// A charger charging it quickly, as Xiaomi's Qualcomm phones tell
     /// beside their power supplies.
     pub quick: bool,
@@ -129,6 +133,14 @@ impl Battery {
     /// Whether it charges, or is full and topped up.
     pub fn charging(&self) -> bool {
         matches!(self.charge, Charge::Charging | Charge::Full)
+    }
+
+    /// The power the charger puts in, in watts, from the voltage and the
+    /// current; none while either is not told. Charging reads as putting
+    /// power in, whatever sign the current carries.
+    pub fn power(&self) -> Option<f32> {
+        let watts = self.voltage? as f32 / 1e6 * self.current?.abs() as f32 / 1e6;
+        Some(watts)
     }
 }
 
@@ -406,6 +418,42 @@ pub fn battery_now() -> Result<Option<Battery>> {
     battery(Path::new(POWER_SUPPLY))
 }
 
+/// The ambient light, in lux, from the light sensor an IIO device tells
+/// of, where the kernel carries one; none where none answers, as on the
+/// phones whose sensor the firmware of another processor keeps.
+pub fn light_now() -> Result<Option<f32>> {
+    let dir = match fs::read_dir(IIO_DEVICES) {
+        Ok(dir) => dir,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e).with_context(|| format!("read {}", IIO_DEVICES)),
+    };
+    for entry in dir {
+        let dir = entry.with_context(|| format!("read {}", IIO_DEVICES))?.path();
+        let name = read_opt(dir.join("name"))?.unwrap_or_default();
+        let light = name.contains("light") || name.contains("als") || name.contains("stk3x");
+        // A light sensor answers by `in_illuminance`, raw or input, in lux
+        // or in a raw count the scale carries into lux.
+        let raw = read_opt(dir.join("in_illuminance_raw"))?
+            .or(read_opt(dir.join("in_illuminance_input"))?)
+            .or(read_opt(dir.join("in_illuminance"))?);
+        if !light && raw.is_none() {
+            continue;
+        }
+        let Some(raw) = raw else { continue };
+        let lux: f32 = raw.trim().parse().with_context(|| format!("{}: {raw:?}", dir.join("in_illuminance").display()))?;
+        return Ok(Some(lux * scale(&dir)?));
+    }
+    Ok(None)
+}
+
+/// The scale that carries a light sensor's raw counts into lux, from the
+/// IIO device's `in_illuminance_scale` or `in_illuminance0_scale`; one
+/// where the device tells none, the counts being lux already.
+fn scale(dir: &Path) -> Result<f32> {
+    let read = |what: &str| -> Option<f32> { read_opt(dir.join(what)).ok().flatten().and_then(|s| s.trim().parse::<f32>().ok()) };
+    Ok(read("in_illuminance_scale").or(read("in_illuminance0_scale")).unwrap_or(1.0))
+}
+
 /// The first power supply whose type is `Battery`; `None` while no fuel-gauge
 /// driver is loaded.
 fn battery(root: &Path) -> Result<Option<Battery>> {
@@ -445,6 +493,7 @@ fn battery(root: &Path) -> Result<Option<Battery>> {
         design: parse_opt(dir.join("charge_full_design"), "charge_full_design")?,
         full: parse_opt(dir.join("charge_full"), "charge_full")?,
         voltage: parse_opt(dir.join("voltage_now"), "voltage_now")?,
+        current: parse_opt(dir.join("current_now"), "current_now")?,
         // How quickly the charger charges: 0 normally, then fast, flash,
         // turbo and super, which the stock SystemUI all counts quick.
         quick: parse_opt::<u8>(root.with_file_name("qcom-battery").join("quick_charge_type"), "quick_charge_type")?.is_some_and(|k| (1..=4).contains(&k)),

@@ -12,7 +12,9 @@ impl App {
     /// slider's top, which holds as the content goes dark after the panel
     /// is told to go off. The clock showing on the dark panel takes a
     /// light of its own, a share of the brightness and no darker than the
-    /// panel's least.
+    /// panel's least. The settings asking for the automatic brightness
+    /// take the share the room the phone stands in keeps the level the
+    /// slider sets to.
     pub fn panel(&self, now: u64) -> Option<f32> {
         if !self.display_on {
             if self.aod && self.curtain.level(now) <= 0.0 {
@@ -20,7 +22,11 @@ impl App {
             }
             return self.darkening.filter(|_| self.curtain.level(now) > 0.0);
         }
-        let (full, level) = (self.state.brightness, self.bright.level(now));
+        let mut full = self.state.brightness;
+        if self.state.auto_brightness {
+            full = (full * self.auto.share()).clamp(MIN_BRIGHTNESS, 1.0);
+        }
+        let level = self.bright.level(now);
         Some(full * level + dim_level(full) * (1.0 - level))
     }
 
@@ -156,6 +162,7 @@ mod tests {
     #[test]
     fn power_key_turns_the_panel_off_and_on() {
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.auto_brightness = false;
         assert!(app.key(Key::Power, 0).is_empty());
         assert_eq!(app.panel(0), Some(SLIDER_START), "it waits for volume down first");
         assert_eq!(app.deadline(0), Some(CHORD_MS));
@@ -173,6 +180,7 @@ mod tests {
     #[test]
     fn the_power_key_turning_the_screen_off_ticks_the_motor_whatever_the_settings() {
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.auto_brightness = false;
         app.tick(0);
         assert_eq!(press(&mut app, Key::Power, 1000), vec![Effect::Ticks]);
         assert!(app.tick(1400).is_empty(), "once");
@@ -180,6 +188,7 @@ mod tests {
         press(&mut app, Key::Power, 2000);
         assert_eq!(press(&mut app, Key::Power, 3000), vec![Effect::Ticks], "with vibration off too");
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.auto_brightness = false;
         app.tick(0);
         assert!(app.tick(OFF).is_empty(), "but not the screen going off by itself");
         assert!(!app.display_on());
@@ -189,6 +198,7 @@ mod tests {
     fn the_power_key_and_volume_down_together_take_a_screenshot() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.auto_brightness = false;
         app.frame(&f, &i);
         app.state.vibrate = true;
         assert!(app.key(Key::Power, 0).is_empty());
@@ -219,6 +229,7 @@ mod tests {
     fn the_power_key_and_volume_down_too_far_apart_each_do_their_own() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.auto_brightness = false;
         app.frame(&f, &i);
         assert!(app.key(Key::VolumeDown, 0).is_empty());
         assert!(!app.keys, "volume down waits for the power key first");
@@ -236,6 +247,7 @@ mod tests {
     #[test]
     fn a_screenshot_says_where_it_went() {
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.auto_brightness = false;
         app.screenshot_saved(Ok(Shot::Album), 0);
         assert_eq!(app.toast.as_ref().map(|t| t.0.as_str()), Some("截图已保存到相册"));
         app.screenshot_saved(Ok(Shot::Held), 0);
@@ -254,6 +266,7 @@ mod tests {
     #[test]
     fn left_alone_the_panel_dims_then_goes_off() {
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.auto_brightness = false;
         app.tick(0);
         assert_eq!(app.deadline(0), Some(DIMS));
         app.tick(DIMS - 1);
@@ -287,6 +300,7 @@ mod tests {
     fn a_double_tap_lights_the_dark_panel() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.auto_brightness = false;
         press(&mut app, Key::Power, 0);
         assert!(!app.display_on());
         // One tap alone leaves it dark, and a tap too long held is no tap.
@@ -311,6 +325,7 @@ mod tests {
     fn the_double_tap_is_heard_where_no_clock_shows() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.auto_brightness = false;
         app.state.always_on = false;
         app.state.double_tap = true;
         press(&mut app, Key::Power, 0);
@@ -331,6 +346,7 @@ mod tests {
     fn the_double_tap_off_leaves_the_swipe_alone_to_wake() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.auto_brightness = false;
         app.state.double_tap = false;
         app.state.always_on = true;
         press(&mut app, Key::Power, 0);
@@ -356,6 +372,7 @@ mod tests {
     fn a_swipe_takes_the_clock_up_and_lights_the_panel() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.auto_brightness = false;
         app.tick(0);
         press(&mut app, Key::Power, 0);
         app.tick(365);
@@ -376,6 +393,7 @@ mod tests {
 
     fn time_before_the_first_tick_does_not_count_as_idle() {
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.auto_brightness = false;
         // The UI started long after boot; the idle clock begins at the
         // first tick, not at zero.
         app.tick(5_000_000);
@@ -399,6 +417,7 @@ mod tests {
     fn a_touch_while_dim_brightens_and_still_counts() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.auto_brightness = false;
         app.tick(0);
         app.tick(DIMS);
         assert_eq!(app.panel(DIMS + 500), Some(dim_level(SLIDER_START)));
@@ -414,6 +433,7 @@ mod tests {
     fn a_touch_on_the_dark_panel_lights_nothing() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.auto_brightness = false;
         app.state.double_tap = false;
         app.state.always_on = false;
         let (x, y) = spot(&mut app, &f, &i, Action::Open(Screen::Settings));
@@ -433,6 +453,7 @@ mod tests {
     #[test]
     fn a_cable_coming_out_lights_the_dark_panel_and_keeps_a_lit_one_lit() {
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.auto_brightness = false;
         app.tick(0);
         app.tick(OFF);
         app.tick(OFF + 365);
@@ -456,6 +477,7 @@ mod tests {
     #[test]
     fn a_cable_going_in_on_the_dark_panel_shows_the_charging_screen_and_goes_dark_again() {
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.auto_brightness = false;
         app.tick(0);
         press(&mut app, Key::Power, 0);
         app.tick(365);
@@ -477,6 +499,7 @@ mod tests {
     #[test]
     fn a_cable_going_in_on_a_lit_panel_brings_the_charging_screen_over_the_page_and_away() {
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.auto_brightness = false;
         app.tick(0);
         app.plugged(1000, true);
         assert!(app.display_on() && app.charge_shown());
@@ -491,6 +514,7 @@ mod tests {
     fn a_touch_or_a_volume_key_sends_the_charging_screen_away_and_keeps_the_panel_lit() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.auto_brightness = false;
         let (x, y) = spot(&mut app, &f, &i, Action::Open(Screen::Settings));
         app.tick(0);
         press(&mut app, Key::Power, 0);
@@ -512,6 +536,7 @@ mod tests {
     fn the_charging_screen_shows_the_level_over_a_tide_of_light() {
         let (f, i) = (fonts(), DeviceInfo { battery: Some(battery_at(64, Charge::Charging)), ..info() });
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.auto_brightness = false;
         app.tick(0);
         press(&mut app, Key::Power, 0);
         app.tick(365);
@@ -530,6 +555,7 @@ mod tests {
     #[test]
     fn the_content_goes_dark_under_the_backlight_it_had_before_the_panel_goes_off() {
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.auto_brightness = false;
         app.tick(0);
         press(&mut app, Key::Power, 1000);
         assert!(!app.display_on(), "touches and keys take the screen as off at once");
@@ -544,6 +570,7 @@ mod tests {
     #[test]
     fn the_power_key_as_the_content_goes_dark_brings_it_back() {
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.auto_brightness = false;
         app.tick(0);
         press(&mut app, Key::Power, 1000);
         app.tick(1100);
@@ -558,6 +585,7 @@ mod tests {
     fn the_content_comes_up_from_black_as_the_panel_lights() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.auto_brightness = false;
         app.tick(0);
         press(&mut app, Key::Power, 0);
         app.tick(365);
@@ -628,6 +656,7 @@ mod tests {
     fn a_finger_held_as_the_panel_goes_off_lets_go() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Reboot, W, H, PPD);
+        app.state.auto_brightness = false;
         let track = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Confirm(Confirm::Reboot)).unwrap().rect;
         let y = track.centre().1;
         app.touch(Touch::Down(track.x + track.h / 2.0, y), &f, 0);
@@ -643,6 +672,7 @@ mod tests {
     #[test]
     fn never_leaves_the_panel_on() {
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.auto_brightness = false;
         app.state.screen_off = SCREEN_OFF.iter().position(Option::is_none).unwrap();
         app.tick(0);
         assert_eq!(app.deadline(0), None);

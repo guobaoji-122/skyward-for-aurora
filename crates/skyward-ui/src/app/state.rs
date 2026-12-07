@@ -15,6 +15,10 @@ pub struct State {
     pub language_chosen: bool,
     pub dark: bool,
     pub brightness: f32,
+    /// The panel keeps the light of the room it stands in by itself: from
+    /// its light sensor where one answers, and from the charger, the hour
+    /// and the heat where none does.
+    pub auto_brightness: bool,
     /// How long the screen stays on with nothing touched, by its place in
     /// [`SCREEN_OFF`].
     pub screen_off: usize,
@@ -254,6 +258,7 @@ impl Default for State {
             language_chosen: false,
             dark: false,
             brightness: SLIDER_START,
+            auto_brightness: true,
             // Two minutes.
             screen_off: 3,
             follow_system_zone: true,

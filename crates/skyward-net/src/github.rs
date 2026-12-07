@@ -90,26 +90,114 @@ struct Message {
     message: String,
 }
 
+/// A version as the tag or the build of a fork names it: the semver it is
+/// built on, the fork's own build number where it has one, and a
+/// pre-release tag where the build was one (`0.1.3-rc.1`). A pre-release is
+/// older than the release it led to; a build of the fork is newer than the
+/// plain build of the same semver.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Named {
+    /// The semver's numbers, in order.
+    core: Vec<u64>,
+    /// The pre-release tag, as the words between the semver and the fork's
+    /// build number: the `rc.1` of `0.1.3-rc.1`.
+    pre: Option<String>,
+    /// The fork's build number: a build of the fork is newer than the
+    /// plain build of the same semver.
+    fork: Option<u64>,
+}
+
+impl Ord for Named {
+    fn cmp(&self, other: &Named) -> std::cmp::Ordering {
+        (self.core.clone(), self.pre.is_none(), self.fork)
+            .cmp(&(other.core.clone(), other.pre.is_none(), other.fork))
+    }
+}
+
+impl PartialOrd for Named {
+    fn partial_cmp(&self, other: &Named) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Named {
+    fn parse(text: &str) -> Option<Named> {
+        let text = text.trim();
+        let text = text.strip_prefix("aurora-").unwrap_or(text);
+        let text = text.strip_prefix('v').unwrap_or(text);
+        // The fork's spelling after the semver: `0.5.1-aurora.28`.
+        let (core, pre, fork) = if let Some((core, fork)) = text.split_once("-aurora.") {
+            (core, None, fork.parse::<u64>().ok())
+        } else {
+            let (core, pre) = match text.split_once('-') {
+                Some((core, pre)) => (core, Some(pre.to_string())),
+                None => (text, None),
+            };
+            (core, pre, None)
+        };
+        let numbers = numbers(core).ok();
+        // The fork's tag spelling: `0.5.1.28`, the semver's three numbers and
+        // the build number after them, where the build was no pre-release.
+        let parts: Vec<&str> = core.split('.').collect();
+        if numbers.is_none() && pre.is_none() && fork.is_none() && parts.len() == 4 && parts.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())) {
+            let head: Vec<u64> = parts[..3].iter().map(|p| p.parse().unwrap()).collect();
+            if head[0] >= 1 || (head[0] == 0 && head[1] < 10) {
+                return Some(Named { core: head, pre: None, fork: parts[3].parse().ok() });
+            }
+        }
+        Some(Named { core: numbers?, pre, fork })
+    }
+
+    fn said(&self) -> String {
+        let core: Vec<String> = self.core.iter().map(|n| n.to_string()).collect();
+        let mut said = core.join(".");
+        if let Some(pre) = &self.pre {
+            said.push('-');
+            said.push_str(pre);
+        }
+        if let Some(n) = self.fork {
+            said.push_str(&format!(".{n}"));
+        }
+        said
+    }
+}
+
+fn numbers(text: &str) -> Result<Vec<u64>, ()> {
+    let parts: Vec<&str> = text.split('.').collect();
+    // A semver names its major, minor and patch numbers.
+    if parts.len() != 3 {
+        return Err(());
+    }
+    parts
+        .iter()
+        .map(|p| {
+            if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(());
+            }
+            p.parse().map_err(|_| ())
+        })
+        .collect()
+}
+
 /// The newest release that `answer`, GitHub's answer at [`LATEST`], tells
 /// of, and its zip for the phone `codename` names, as the build of version
 /// `running` sees it.
 ///
 /// Supports two tag/asset naming conventions:
 /// - Upstream style: tag `v0.2.0`, asset `skyward-v0.2.0-<codename>-OS….zip`
-/// - Aurora fork style: tag `aurora-v0.2.0`, asset `skyward-aurora-v0.2.0-OS….zip`
+/// - Aurora fork style: tag `aurora-v0.2.0` or `aurora-v0.2.0.7` for its
+///   seventh build on 0.2.0, asset `skyward-aurora-v0.2.0[-.7]-OS….zip`
 ///
-/// The version is always the semver after the last `v` in the tag.
+/// The version is the numbers after the tag's last `v`.
 pub fn newest(answer: &str, codename: &str, running: &str) -> Result<Newest> {
     let release: Release = serde_json::from_str(answer).context("read GitHub's answer")?;
     let tag = release.tag_name;
-    // Find the version after the last "v" in the tag. This handles both
-    // upstream tags ("v0.2.0") and aurora fork tags ("aurora-v0.2.0").
     let version = tag.rsplit_once('v')
         .map(|(_, v)| v)
         .filter(|v| !v.is_empty())
         .with_context(|| format!("the newest release is tagged {tag}, which contains no version after 'v'"))?;
-    let newest = semver::Version::parse(version).with_context(|| format!("the newest release is tagged {tag}"))?;
-    let this = semver::Version::parse(running).with_context(|| format!("this build's version is {running}"))?;
+    let newest_named = Named::parse(version).with_context(|| format!("the newest release is tagged {tag}"))?;
+    let this = Named::parse(running).with_context(|| format!("this build's version is {running}"))?;
     // Each zip is named skyward-<tag>-<codename>-… (upstream) or
     // skyward-<codename>-<tag_without_prefix>-… (aurora fork style).
     // Try the upstream pattern first, then the aurora pattern.
@@ -125,7 +213,7 @@ pub fn newest(answer: &str, codename: &str, running: &str) -> Result<Newest> {
             Some(Build { sha256: sha256.to_lowercase(), name: a.name, url: a.url, link: a.browser_download_url, size: a.size })
         }
     };
-    Ok(Newest { version: version.to_string(), newer: newest > this, build })
+    Ok(Newest { version: newest_named.said(), newer: newest_named > this, build })
 }
 
 /// Ask GitHub for Skyward's newest release, and its zip for the phone
@@ -303,6 +391,25 @@ mod tests {
     fn aurora_fork_same_version_is_not_newer() {
         let n = newest(AURORA_RELEASE, "aurora", "0.2.0").unwrap();
         assert!(!n.newer, "same version is not newer");
+    }
+
+    /// F29: the fork tags its builds with a fourth number, and its zips
+    /// carry it too, as the recovery says so of itself with
+    /// `0.5.1-aurora.N`.
+    const AURORA_BUILDS: &str = r#"{"tag_name":"aurora-v0.5.1.28","assets":[{"name":"skyward-aurora-v0.5.1.28-OS4.0.2.0.XNACNXM.zip","size":45573325,"digest":"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","browser_download_url":"https://example.com/skyward.zip","url":"https://api.example.com/asset/3"}]}"#;
+
+    #[test]
+    fn the_fork_s_fourth_number_is_the_build_it_names() {
+        let n = newest(AURORA_BUILDS, "aurora", "0.5.1-aurora.28").unwrap();
+        assert_eq!(n.version, "0.5.1.28");
+        assert!(!n.newer, "the same build, tagged or said, is not newer");
+        let n = newest(AURORA_BUILDS, "aurora", "0.5.1-aurora.27").unwrap();
+        assert!(n.newer, "a build ahead of this one is newer");
+        let n = newest(AURORA_BUILDS, "aurora", "0.5.1").unwrap();
+        assert!(n.newer, "a fork build is newer than the plain build it was built on");
+        let n = newest(AURORA_RELEASE, "aurora", "0.2.0.9").unwrap();
+        assert!(!n.newer, "this build 0.2.0.9 is ahead of the plain release 0.2.0");
+        assert!(newest(AURORA_BUILDS, "aurora", "0.5.1-aurora.29").is_ok_and(|n| !n.newer), "this build ahead of the release is not newer");
     }
 
     #[test]

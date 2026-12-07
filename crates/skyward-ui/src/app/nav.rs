@@ -342,6 +342,7 @@ mod tests {
     fn rows_open_pages_and_back_returns() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.auto_brightness = false;
         tap(&mut app, &f, &i, Action::Open(Screen::Settings));
         assert_eq!(app.screen(), Screen::Settings);
         tap_back(&mut app, &f, &i, 0);
@@ -354,6 +355,7 @@ mod tests {
     fn the_back_control_stays_put_while_the_page_scrolls() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.auto_brightness = false;
         tap(&mut app, &f, &i, Action::Open(Screen::Settings));
         app.frame(&f, &i);
         app.touch(Touch::Down(700.0, 2400.0), &f, 0);
@@ -369,6 +371,7 @@ mod tests {
     fn a_page_opened_slides_in_over_the_page_it_opens_from_and_back_off_it() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.auto_brightness = false;
         let mut c = Canvas::new(W, H);
         app.compose(&mut c, &f, &i, "12:00", 0);
         let home = shot(&c);
@@ -411,6 +414,7 @@ mod tests {
     fn a_page_sliding_has_its_leading_corners_rounded_as_the_screens_are() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.auto_brightness = false;
         app.set_screen_corners(140.0);
         let mut c = Canvas::new(W, H);
         app.compose(&mut c, &f, &i, "12:00", 0);
@@ -433,6 +437,7 @@ mod tests {
     fn a_finger_brings_a_sliding_page_to_rest_and_a_page_never_shown_gives_way_at_once() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.auto_brightness = false;
         let mut c = Canvas::new(W, H);
         app.compose(&mut c, &f, &i, "12:00", 0);
         tap_at(&mut app, &f, &i, Action::Open(Screen::Mount), 1000);
@@ -469,10 +474,12 @@ mod tests {
         ];
         for (from, to) in routes {
             let mut app = App::new(from, W, H, PPD);
+        app.state.auto_brightness = false;
             tap(&mut app, &f, &i, Action::Open(to));
             assert_eq!(app.screen(), to, "from {from:?}");
         }
         let mut app = App::new(Screen::Reboot, W, H, PPD);
+        app.state.auto_brightness = false;
         tap(&mut app, &f, &i, Action::Open(Screen::Slot));
         assert_eq!(app.screen(), Screen::Slot);
     }

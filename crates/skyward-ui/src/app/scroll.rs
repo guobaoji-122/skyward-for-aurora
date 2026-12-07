@@ -84,11 +84,13 @@ mod tests {
         let f = fonts();
         let plain = info();
         let mut app = App::new(Screen::Home, W, SNUG, PPD);
+        app.state.auto_brightness = false;
         let fr = app.frame(&f, &plain);
         let reboot = fr.hits.iter().find(|h| h.action == Action::Open(Screen::Reboot)).expect("a reboot row").rect;
         assert!(reboot.y + reboot.h <= SNUG as f32, "without the notice the rows fit the screen");
         let i = DeviceInfo { snapshot: SnapshotState::Snapshotted, ..info() };
         let mut app = App::new(Screen::Home, W, SNUG, PPD);
+        app.state.auto_brightness = false;
         let fr = app.frame(&f, &i);
         let reboot = fr.hits.iter().find(|h| h.action == Action::Open(Screen::Reboot)).expect("a reboot row").rect;
         assert!(reboot.y + reboot.h > SNUG as f32, "the notice pushes the last row below the screen");
@@ -116,6 +118,7 @@ mod tests {
         let t = Theme::light(W, SHORT, PPD);
         let m = t.m;
         let mut app = App::new(Screen::Home, W, SHORT, PPD);
+        app.state.auto_brightness = false;
         let fold = app.frame(&f, &i).fold.expect("the home page's search bar folds");
         assert!((fold.span - (m.search_h + m.after_search)).abs() < 1e-3, "the bar and the gap under it");
         let mut screen = Canvas::new(W, SHORT);
@@ -160,6 +163,7 @@ mod tests {
     fn a_home_page_let_go_with_its_search_bar_part_folded_folds_it_whole_or_not_at_all() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, SHORT, PPD);
+        app.state.auto_brightness = false;
         let span = app.frame(&f, &i).fold.expect("the home page's search bar folds").span;
         let settle = |app: &mut App, from: u64| {
             for ms in (from..from + 2000).step_by(8) {
@@ -219,6 +223,7 @@ mod tests {
     fn a_search_bar_folded_away_answers_no_touch() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.auto_brightness = false;
         let fold = app.frame(&f, &i).fold.expect("the home page's search bar folds");
         scroll_to(&mut app, &f, fold.span, 0);
         app.tick(3000);
@@ -235,6 +240,7 @@ mod tests {
     fn pulling_past_the_top_resists_and_springs_back() {
         let f = fonts();
         let mut app = App::new(Screen::Reboot, W, H, PPD);
+        app.state.auto_brightness = false;
         app.touch(Touch::Down(700.0, 1000.0), &f, 0);
         app.touch(Touch::Move(700.0, 1300.0), &f, 100);
         app.touch(Touch::Move(700.0, 1800.0), &f, 600);
@@ -258,6 +264,7 @@ mod tests {
     fn a_page_pulled_past_its_end_can_be_caught() {
         let f = fonts();
         let mut app = App::new(Screen::Reboot, W, H, PPD);
+        app.state.auto_brightness = false;
         app.touch(Touch::Down(700.0, 1000.0), &f, 0);
         app.touch(Touch::Move(700.0, 1500.0), &f, 500);
         app.touch(Touch::Up, &f, 1000);
@@ -275,6 +282,7 @@ mod tests {
     fn scrolling_back_down_past_the_top_pulls_from_the_top() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Settings, W, H, PPD);
+        app.state.auto_brightness = false;
         app.frame(&f, &i);
         app.touch(Touch::Down(700.0, 2000.0), &f, 0);
         app.touch(Touch::Move(700.0, 1700.0), &f, 100);
@@ -288,6 +296,7 @@ mod tests {
     fn dragging_scrolls_and_does_not_tap() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Settings, W, H, PPD);
+        app.state.auto_brightness = false;
         let (x, y) = spot(&mut app, &f, &i, Action::Toggle(Switch::Vibrate));
         assert!(y < H as f32, "the switch is on the first screen");
         app.touch(Touch::Down(x, y), &f, 0);
@@ -311,6 +320,7 @@ mod tests {
             design: Some(5_500_000),
             full: Some(5_095_000),
             voltage: Some(4_200_000),
+            current: Some(-980_000),
             quick: false,
             plugged: false,
         };
@@ -321,6 +331,7 @@ mod tests {
             ..info()
         };
         let mut app = App::new(Screen::Specs, W, H, PPD);
+        app.state.auto_brightness = false;
         app.frame(&f, &i);
         let lift = flick(&mut app, &f, 1000, 20.0);
         let lifted = app.top().1;
@@ -340,6 +351,7 @@ mod tests {
     fn a_page_drawn_again_as_work_goes_on_keeps_its_scroll() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.auto_brightness = false;
         app.backup_started(false, Place::Storage, true);
         app.backup_plan((0..20).map(|k| (format!("part{k}"), 1_000_000)).collect());
         let at = |done| BackupAt { item: 0, done, of: 1_000_000, checking: false };
@@ -368,6 +380,7 @@ mod tests {
     fn a_glide_into_the_end_swings_past_it_and_back() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Settings, W, H, PPD);
+        app.state.auto_brightness = false;
         app.frame(&f, &i);
         let lift = flick(&mut app, &f, 1000, 80.0);
         let mut furthest: f32 = 0.0;
@@ -385,6 +398,7 @@ mod tests {
     fn a_finger_that_stops_before_lifting_leaves_the_page_still() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Settings, W, H, PPD);
+        app.state.auto_brightness = false;
         app.frame(&f, &i);
         app.touch(Touch::Down(700.0, 2400.0), &f, 1000);
         app.touch(Touch::Move(700.0, 2200.0), &f, 1008);
@@ -398,6 +412,7 @@ mod tests {
     fn touching_a_gliding_page_stops_it_without_pressing() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Settings, W, H, PPD);
+        app.state.auto_brightness = false;
         app.frame(&f, &i);
         let lift = flick(&mut app, &f, 1000, 20.0);
         app.tick(lift + 30);
@@ -451,6 +466,7 @@ mod tests {
     fn a_button_stops_a_gliding_page() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Settings, W, H, PPD);
+        app.state.auto_brightness = false;
         app.frame(&f, &i);
         let lift = flick(&mut app, &f, 1000, 20.0);
         assert!(app.fling.is_some(), "the page is gliding");
@@ -462,6 +478,7 @@ mod tests {
     fn the_bar_title_comes_after_the_large_title_fades_and_the_bar_once_content_slides_under() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Settings, W, H, PPD);
+        app.state.auto_brightness = false;
         let fr = app.frame(&f, &i);
         let content_top = fr.content_top;
         let m = app.theme().m;
@@ -484,6 +501,7 @@ mod tests {
     fn the_about_page_brings_title_and_bar_together_once_the_version_fades() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::About, W, H, PPD);
+        app.state.auto_brightness = false;
         app.frame(&f, &i);
         let t = app.theme();
         let gone = t.m.dp(ABOUT_LOGO_DP) - widgets::bar_bottom(&t);
@@ -498,6 +516,7 @@ mod tests {
     fn a_scrolled_page_gone_back_to_has_its_bar_from_its_first_frame() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.auto_brightness = false;
         tap(&mut app, &f, &i, Action::Open(Screen::Settings));
         app.frame(&f, &i);
         let end = app.max_scroll();

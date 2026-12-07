@@ -358,11 +358,11 @@ pub fn settings(cx: &Ctx) -> Frame {
     out.extend(hits(&themes.rows, &[Action::Theme { dark: false }, Action::Theme { dark: true }]));
     let mut y = widgets::section(&mut c, t, f, themes.bottom, l.pick(texts::settings::BRIGHTNESS));
     let off = fmt::screen_off(l, SCREEN_OFF[s.screen_off]);
-    let below = Row::new(l.pick(texts::page::SCREEN_TIMEOUT)).trail(Trail::Value(&off));
+    let below = Row::new(l.pick(texts::settings::AUTO_BRIGHTNESS)).trail(Trail::Switch(s.auto_brightness));
     let slider = widgets::slider_card(&mut c, t, f, y, Caption::Sun, l.pick(texts::settings::SCREEN_BRIGHTNESS), s.brightness, Some(below));
     out.push(Hit { rect: slider.track, action: Action::Slider(Slider::Brightness) });
     if let Some(r) = slider.below {
-        out.push(Hit { rect: r, action: Action::Open(Screen::ScreenOff) });
+        out.push(Hit { rect: r, action: Action::Toggle(Switch::AutoBrightness) });
     }
     y = widgets::section(&mut c, t, f, slider.bottom, l.pick(texts::settings::VIBRATION));
     let below = Row::new(l.pick(texts::settings::TOUCH_VIBRATION)).trail(Trail::Switch(s.vibrate));
@@ -375,6 +375,7 @@ pub fn settings(cx: &Ctx) -> Frame {
     let general = widgets::list(&mut c, t, f, y, &[
         Row::new(l.pick(texts::page::LANGUAGE)).icon(BLUE, Icon::Globe).trail(Trail::Value(l.name())),
         Row::new(l.pick(texts::page::TIME_ZONE)).icon(ORANGE, Icon::Clock).trail(Trail::Value(s.zone_name())),
+        Row::new(l.pick(texts::page::SCREEN_TIMEOUT)).icon(BLUE, Icon::Clock).trail(Trail::Value(&off)),
         Row::new(l.pick(["息屏时钟", "息屏時鐘", "Always-on clock"])).icon(PURPLE, Icon::Clock).trail(Trail::Switch(s.always_on)),
         Row::new(l.pick(["时钟样式", "時鐘樣式", "Clock style"])).icon(PURPLE, Icon::Clock).trail(Trail::Value(s.aod_style.name(l))),
         Row::new(l.pick(["双击亮屏", "雙擊亮屏", "Double-tap to wake"])).icon(PURPLE, Icon::Power).trail(Trail::Switch(s.double_tap)),
@@ -382,6 +383,7 @@ pub fn settings(cx: &Ctx) -> Frame {
     out.extend(hits(&general.rows, &[
         Action::Open(Screen::Language),
         Action::Open(Screen::TimeZone),
+        Action::Open(Screen::ScreenOff),
         Action::Toggle(Switch::AlwaysOn),
         Action::AodStyle,
         Action::Toggle(Switch::DoubleTap),

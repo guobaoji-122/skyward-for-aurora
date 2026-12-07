@@ -39,6 +39,8 @@ pub struct Settings {
     pub dark: bool,
     /// The brightness slider's place, from 0 at its left end to 1.
     pub brightness: f32,
+    /// The panel keeps the light of the room it stands in by itself.
+    pub auto_brightness: bool,
     /// How long the screen stays on with nothing touched, in seconds; 0
     /// keeps it on.
     pub screen_off: u64,
@@ -133,6 +135,7 @@ impl Settings {
             spoken: Some(state.lang.tag().to_string()),
             dark: state.dark,
             brightness: state.brightness,
+            auto_brightness: state.auto_brightness,
             screen_off: SCREEN_OFF[state.screen_off].map_or(0, |ms| ms / 1000),
             follow_system_time_zone: state.follow_system_zone,
             time_zone: TIME_ZONES[state.time_zone].tz.to_string(),
@@ -190,6 +193,7 @@ impl Settings {
         if (0.0..=1.0).contains(&self.brightness) {
             state.brightness = self.brightness;
         }
+        state.auto_brightness = self.auto_brightness;
         if let Some(at) = SCREEN_OFF.iter().position(|off| off.map_or(0, |ms| ms / 1000) == self.screen_off) {
             state.screen_off = at;
         }
@@ -336,6 +340,16 @@ mod tests {
     }
 
     #[test]
+    fn turning_the_auto_brightness_off_goes_round_through_the_file() {
+        let state = State { auto_brightness: false, ..State::default() };
+        let kept = Settings::read(&Settings::of(&state).text()).unwrap();
+        assert!(!kept.auto_brightness);
+        let mut back = State::default();
+        kept.apply(&mut back);
+        assert!(!back.auto_brightness);
+    }
+
+    #[test]
     fn a_file_without_the_clock_setting_keeps_the_clock_on() {
         let kept = Settings::read(r#"{ "dark": true }"#).unwrap();
         assert!(kept.always_on, "an older file starts with the clock on");
@@ -361,6 +375,7 @@ mod tests {
             language_chosen: true,
             dark: true,
             brightness: 0.7,
+            auto_brightness: false,
             screen_off: 6,
             follow_system_zone: false,
             time_zone: zone("America/New_York"),
