@@ -3865,8 +3865,12 @@ fn read_starter() -> Result<Starter, String> {
             Work::UnshareBlocks => Asking::Unshare,
             Work::Exit => Asking::Exit,
             Work::Unsupported(what) => Asking::Unsupported(what.clone()),
-            // A system switch or a stopped second system comes back here to
-            // the plain menu; the switch itself was done before the reboot.
+            // A reset asks for the wipe the wipe page does, with what it
+            // keeps; the pages start at the plain menu, where the wipe is
+            // chosen by hand. A system switch or a stopped second system
+            // comes back here to the plain menu too; the switch itself was
+            // done before the reboot.
+            Work::Reset { .. } => Asking::Nothing,
             Work::SwitchSystem { .. } | Work::SystemStopped => Asking::Nothing,
         };
         Ok(Starter { command: bcb.command, asks, reason: request.reason, args: bcb.args })

@@ -410,7 +410,7 @@ pub fn unread(manifest: &Manifest) -> Vec<Unread> {
     let files = manifest.items.iter().filter_map(|item| match item.part {
         Part::Data => Some((DATA, item)),
         Part::Media => Some((SHARED_STORAGE, item)),
-        Part::Boot | Part::System | Part::Efs => None,
+        Part::Boot | Part::System | Part::Efs | Part::Firmware => None,
     });
     files.flat_map(|(top, item)| on_the_phone(top, &item.unread)).collect()
 }
