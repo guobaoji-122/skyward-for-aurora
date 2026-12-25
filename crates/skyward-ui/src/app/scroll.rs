@@ -438,6 +438,8 @@ mod tests {
             full: Some(5_095_000),
             voltage: Some(4_200_000),
             current: Some(-980_000),
+            input_voltage: None,
+            input_current: None,
             quick: false,
             plugged: false,
         };

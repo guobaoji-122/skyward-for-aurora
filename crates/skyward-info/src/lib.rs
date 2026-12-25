@@ -152,6 +152,11 @@ pub struct Battery {
     /// Current in µA, negative while the battery charges: the charger
     /// puts `−980000` in for 980 mA going in.
     pub current: Option<i64>,
+    /// Voltage in µV at the input the charger comes in through, as a
+    /// supply like `usb` tells it.
+    pub input_voltage: Option<u64>,
+    /// Current in µA at the input the charger comes in through.
+    pub input_current: Option<i64>,
     /// A charger charging it quickly, as Xiaomi's Qualcomm phones tell
     /// beside their power supplies.
     pub quick: bool,
@@ -166,12 +171,27 @@ impl Battery {
         matches!(self.charge, Charge::Charging | Charge::Full)
     }
 
-    /// The power the charger puts in, in watts, from the voltage and the
-    /// current; none while either is not told. Charging reads as putting
+    /// The power the charger puts in, in watts: from the input where a
+    /// charging supply tells it, else from the battery's voltage and
+    /// current; none while neither is told. Charging reads as putting
     /// power in, whatever sign the current carries.
     pub fn power(&self) -> Option<f32> {
+        self.power_readings().map(|(watts, ..)| watts)
+    }
+
+    /// The power the charger puts in, in watts, with the voltage in V and
+    /// the current in A it was worked out from, and whether that was the
+    /// input side, as a supply like `usb` tells it, rather than the
+    /// battery's: the charger's true watts, where a Xiaomi charges at
+    /// nine volts while its battery sits at four.
+    pub fn power_readings(&self) -> Option<(f32, f32, f32, bool)> {
+        if let (Some(v), Some(a)) = (self.input_voltage, self.input_current) {
+            if a > 0 {
+                return Some((v as f32 / 1e6 * a as f32 / 1e6, v as f32 / 1e6, a as f32 / 1e6, true));
+            }
+        }
         let watts = self.voltage? as f32 / 1e6 * self.current?.abs() as f32 / 1e6;
-        Some(watts)
+        Some((watts, self.voltage? as f32 / 1e6, self.current?.abs() as f32 / 1e6, false))
     }
 }
 
@@ -619,12 +639,26 @@ fn battery(root: &Path) -> Result<Option<Battery>> {
     dirs.sort();
     let mut first = None;
     let mut plugged = false;
+    let mut inputs: Vec<(String, u64, i64)> = Vec::new();
     for dir in dirs {
         match read_opt(dir.join("type"))?.as_deref() {
             Some("Battery") => {
                 first.get_or_insert(dir);
             }
-            Some(_) => plugged |= online(&dir)?,
+            Some(_) => {
+                plugged |= online(&dir)?;
+                if let (Some(v), Some(a)) = (
+                    parse_opt::<u64>(dir.join("voltage_now"), "voltage_now")?,
+                    parse_opt::<i64>(dir.join("current_now"), "current_now")?,
+                ) {
+                    // An input the charger drives: past a volt, and a
+                    // current running in. Zeroes, which some supplies
+                    // hold while idle, do not say anything.
+                    if v >= 1_000_000 && a > 0 {
+                        inputs.push((dir.file_name().and_then(|n| n.to_str()).unwrap_or("").to_owned(), v, a));
+                    }
+                }
+            }
             None => {}
         }
     }
@@ -637,6 +671,14 @@ fn battery(root: &Path) -> Result<Option<Battery>> {
         "Unknown" => Charge::Unknown,
         other => bail!("{}: status {other:?}", dir.display()),
     };
+    // The supply the charger comes in through: the USB one says it on a
+    // wire, then the direct-charge one, then whatever input is running.
+    let input = inputs
+        .iter()
+        .find(|(name, ..)| name == "usb")
+        .or_else(|| inputs.iter().find(|(name, ..)| name == "dc"))
+        .or_else(|| inputs.first())
+        .map(|(_, v, a)| (*v, *a));
     Ok(Some(Battery {
         level: parse(&read(dir.join("capacity"))?, "capacity")?,
         charge,
@@ -647,6 +689,8 @@ fn battery(root: &Path) -> Result<Option<Battery>> {
         full: parse_opt(dir.join("charge_full"), "charge_full")?,
         voltage: parse_opt(dir.join("voltage_now"), "voltage_now")?,
         current: parse_opt(dir.join("current_now"), "current_now")?,
+        input_voltage: input.map(|(v, _)| v),
+        input_current: input.map(|(_, a)| a),
         // How quickly the charger charges: 0 normally, then fast, flash,
         // turbo and super, which the stock SystemUI all counts quick.
         quick: parse_opt::<u8>(root.with_file_name("qcom-battery").join("quick_charge_type"), "quick_charge_type")?.is_some_and(|k| (1..=4).contains(&k)),
@@ -831,6 +875,39 @@ mod tests {
         supply("ucsi-source-psy-soc:qcom,pmic_glink:qcom,ucsi1", &[("online", "0")]);
         supply("wireless", &[("online", "1")]);
         assert!(battery(&supplies).unwrap().expect("a battery").plugged, "on a wireless charger");
+    }
+
+    #[test]
+    fn the_charger_s_watts_come_from_its_input_where_one_tells() {
+        // A Xiaomi charging at nine volts while its battery sits at four.
+        let class = tempfile::tempdir().unwrap();
+        let supplies = class.path().join("power_supply");
+        let supply = |name: &str, files: &[(&str, &str)]| {
+            let dir = supplies.join(name);
+            fs::create_dir_all(&dir).unwrap();
+            for (file, value) in files {
+                fs::write(dir.join(file), format!("{value}\n")).unwrap();
+            }
+        };
+        supply("battery", &[("type", "Battery"), ("status", "Charging"), ("capacity", "30"), ("voltage_now", "4100000"), ("current_now", "-2200000")]);
+        supply("usb", &[("type", "USB_PD"), ("online", "1"), ("voltage_now", "9000000"), ("current_now", "2200000")]);
+        let b = battery(&supplies).unwrap().expect("a battery");
+        assert_eq!(b.input_voltage, Some(9_000_000));
+        assert_eq!(b.input_current, Some(2_200_000));
+        let (watts, v, a, input) = b.power_readings().expect("the charger's watts");
+        assert!(input, "read from the input");
+        assert_eq!((v, a), (9.0, 2.2));
+        assert!((watts - 19.8).abs() < 0.01, "{watts} watts at the input");
+
+        // Where no charging supply tells its input, the battery does, and
+        // the reading says so.
+        fs::write(supplies.join("usb").join("current_now"), "0\n").unwrap();
+        let b = battery(&supplies).unwrap().expect("a battery");
+        assert_eq!(b.input_voltage, None);
+        let (watts, v, a, input) = b.power_readings().expect("the battery's watts");
+        assert!(!input, "read beside the battery");
+        assert_eq!((v, a), (4.1, 2.2));
+        assert!((watts - 9.02).abs() < 0.01, "{watts} watts beside the battery");
     }
 
     #[test]

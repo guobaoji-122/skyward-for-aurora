@@ -63,11 +63,12 @@ fn doing(l: Lang, b: &Battery) -> &'static str {
 }
 
 /// What power the charger puts in, as the charger and the battery tell
-/// it: `22.1W · 9.0V 2.4A`. None where either is not told.
-fn power_line(b: &Battery) -> Option<String> {
-    let w = b.power()?;
-    let (v, a) = (b.voltage? as f32 / 1e6, b.current? as f32 / 1e6);
-    Some(format!("{:.1}W · {:.1}V {:.1}A", w, v, a.abs()))
+/// it: `22.1W · 9.0V 2.4A` from the input; where only the battery tells,
+/// it says so: `4.1W · 4.1V 1.0A · 电池侧`. None where either is not told.
+fn power_line(l: Lang, b: &Battery) -> Option<String> {
+    let (w, v, a, input) = b.power_readings()?;
+    let line = format!("{:.1}W · {:.1}V {:.1}A", w, v, a);
+    Some(if input { line } else { format!("{line} · {}", l.pick(crate::texts::battery::BATTERY_SIDE)) })
 }
 
 /// The level and what the charger does, drawn once for as long as they
@@ -86,7 +87,7 @@ impl Art {
         let (w, h) = (m.w as f32, m.h as f32);
         let (dpx, ppx, lpx, wpx) = (m.dp(DIGITS_DP), m.dp(PERCENT_DP), m.dp(LINE_DP), m.dp(POWER_DP));
         let (digits, line) = (b.level.to_string(), doing(l, b));
-        let power = power_line(b);
+        let power = power_line(l, b);
         // The power swings as the charger eases and fills, so the art is
         // drawn anew only as the whole watts step.
         let shown_power = b.power().map(|w| w.round() as i32);

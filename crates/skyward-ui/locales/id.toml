@@ -56,6 +56,7 @@ up_to = "{cores}, hingga {ghz}GHz"
 [battery]
 charging = "Mengisi daya"
 charging_quickly = "Mengisi daya cepat"
+battery_side = "sisi baterai"
 not_charging = "Tidak mengisi daya"
 full = "Penuh"
 unknown = "Tidak diketahui"

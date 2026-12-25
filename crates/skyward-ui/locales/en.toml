@@ -75,6 +75,7 @@ up_to = "{cores}, up to {ghz}GHz"
 [battery]
 charging = "Charging"
 charging_quickly = "Charging quickly"
+battery_side = "battery side"
 not_charging = "Not charging"
 full = "Full"
 unknown = "Unknown"

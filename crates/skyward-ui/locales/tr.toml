@@ -56,6 +56,7 @@ up_to = "{cores}, en fazla {ghz}GHz"
 [battery]
 charging = "Şarj oluyor"
 charging_quickly = "Hızlı şarj oluyor"
+battery_side = "pil tarafından"
 not_charging = "Şarj olmuyor"
 full = "Dolu"
 unknown = "Bilinmiyor"

@@ -56,6 +56,7 @@ up_to = "{cores} 最大 {ghz}GHz"
 [battery]
 charging = "充電中"
 charging_quickly = "急速充電中"
+battery_side = "電池側"
 not_charging = "充電していません"
 full = "充電完了"
 unknown = "不明"

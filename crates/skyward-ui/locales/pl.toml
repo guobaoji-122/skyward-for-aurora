@@ -56,6 +56,7 @@ up_to = "{cores}, do {ghz} GHz"
 [battery]
 charging = "Ładowanie"
 charging_quickly = "Szybkie ładowanie"
+battery_side = "strona baterii"
 not_charging = "Nie ładuje się"
 full = "Naładowana"
 unknown = "Stan nieznany"

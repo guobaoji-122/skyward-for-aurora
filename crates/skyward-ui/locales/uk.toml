@@ -56,6 +56,7 @@ up_to = "{cores}, до {ghz}GHz"
 [battery]
 charging = "Заряджається"
 charging_quickly = "Швидке заряджання"
+battery_side = "з боку батареї"
 not_charging = "Не заряджається"
 full = "Заряджено"
 unknown = "Невідомо"

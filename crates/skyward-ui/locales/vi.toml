@@ -56,6 +56,7 @@ up_to = "{cores}, tối đa {ghz}GHz"
 [battery]
 charging = "Đang sạc"
 charging_quickly = "Đang sạc nhanh"
+battery_side = "phía pin"
 not_charging = "Không sạc"
 full = "Đã đầy"
 unknown = "Không xác định"
