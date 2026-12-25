@@ -647,15 +647,19 @@ fn battery(root: &Path) -> Result<Option<Battery>> {
             }
             Some(_) => {
                 plugged |= online(&dir)?;
-                if let (Some(v), Some(a)) = (
-                    parse_opt::<u64>(dir.join("voltage_now"), "voltage_now")?,
-                    parse_opt::<i64>(dir.join("current_now"), "current_now")?,
-                ) {
+                // What the charger drives into the phone, read so that no
+                // supply can fail the whole battery over it: a value its
+                // driver does not hold, or holds as nothing sensible
+                // early in a boot, leaves the input untold instead.
+                let told = |what: &str| -> Option<i64> {
+                    read_opt(dir.join(what)).ok().flatten().and_then(|s| s.trim().parse::<i64>().ok())
+                };
+                if let (Some(v), Some(a)) = (told("voltage_now"), told("current_now")) {
                     // An input the charger drives: past a volt, and a
                     // current running in. Zeroes, which some supplies
                     // hold while idle, do not say anything.
                     if v >= 1_000_000 && a > 0 {
-                        inputs.push((dir.file_name().and_then(|n| n.to_str()).unwrap_or("").to_owned(), v, a));
+                        inputs.push((dir.file_name().and_then(|n| n.to_str()).unwrap_or("").to_owned(), v as u64, a));
                     }
                 }
             }
